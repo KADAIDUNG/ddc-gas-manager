@@ -1,0 +1,57 @@
+{
+  "name": "DDC Gas Control -> Group Zalo Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ddc-gas-zalo",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook DDC Gas",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:3030/webhook/zalo-group",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer ddc-gas-secret-2026"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { message: $json.body.message || $json.message, groupName: $json.body.groupName || '', data: $json.body.data || {} } }}",
+        "options": {}
+      },
+      "id": "forward-zalo-bridge",
+      "name": "Gửi tới Cầu nối zca-js",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 300]
+    }
+  ],
+  "connections": {
+    "Webhook DDC Gas": {
+      "main": [
+        [
+          {
+            "node": "Gửi tới Cầu nối zca-js",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {}
+}

@@ -1,0 +1,612 @@
+﻿<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>App Quản lý Kho Khí — DDC GAS CONTROL v2</title>
+  <link rel="icon" type="image/png" href="./logo-daidung.png" />
+  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    .top-toolbar {
+      background: #ffffff;
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+    }
+    .top-toolbar-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .stock-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+      gap: 16px;
+    }
+    .stock-card {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+    }
+    .stock-big-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin: 12px 0;
+    }
+    .stock-big-box {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .stock-big-box.full {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+    }
+    .stock-big-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .stock-big-val {
+      font-size: 28px;
+      font-weight: 800;
+      color: var(--text-main);
+      line-height: 1.2;
+      margin-top: 2px;
+    }
+    .stock-big-box.full .stock-big-val {
+      color: var(--ok);
+    }
+    .mini-stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .mini-stat {
+      background: var(--bg-subtle);
+      border-radius: 8px;
+      padding: 8px;
+      text-align: center;
+    }
+    .mini-stat-label {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .mini-stat-val {
+      font-size: 15px;
+      font-weight: 700;
+      margin-top: 2px;
+    }
+    .alert-pending-bar {
+      background: linear-gradient(90deg, #fffbeb 0%, #fef3c7 100%);
+      border: 1px solid #f59e0b;
+      border-radius: 14px;
+      padding: 14px 18px;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .split-2col {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+    .req-card {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 15px 16px;
+      background: #ffffff;
+      box-shadow: var(--shadow-sm);
+    }
+    .req-card + .req-card {
+      margin-top: 12px;
+    }
+    .req-card.is-pending {
+      border-left: 4px solid #f59e0b;
+    }
+    .req-card.is-approved {
+      border-left: 4px solid var(--ok);
+    }
+    .req-card.is-rejected {
+      border-left: 4px solid var(--danger);
+    }
+    .req-meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 14px;
+      margin: 10px 0 12px;
+      font-size: 13.5px;
+      background: var(--bg-subtle);
+      padding: 10px 12px;
+      border-radius: 10px;
+    }
+    .filter-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .pill-btn {
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      border-radius: 999px;
+      padding: 6px 13px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .pill-btn.active {
+      background: var(--ddc-red);
+      border-color: var(--ddc-red);
+      color: #ffffff;
+    }
+    .tab-panel {
+      display: none;
+    }
+    .tab-panel.active {
+      display: block;
+    }
+    .mode-switch {
+      display: inline-flex;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bg-subtle);
+    }
+    .mode-switch button {
+      border: none;
+      background: transparent;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--text-secondary);
+    }
+    .mode-switch button.active {
+      background: var(--ddc-red);
+      color: #ffffff;
+    }
+    .catalog-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .catalog-chip button {
+      border: none;
+      background: transparent;
+      color: var(--danger);
+      cursor: pointer;
+      font-weight: 700;
+      padding: 0 2px;
+    }
+    @media (max-width: 960px) {
+      .split-2col { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      .mini-stats { grid-template-columns: repeat(2, 1fr); }
+      .req-meta-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="ddc-header">
+    <div class="ddc-header-inner">
+      <a class="ddc-brand" href="./">
+        <div class="ddc-logo"><img src="./logo-daidung.png" alt="Đại Dũng Logo" /></div>
+        <div>
+          <div class="ddc-brand-title">DDC GAS CONTROL · APP QUẢN LÝ</div>
+          <div class="ddc-brand-sub">ĐẠI DŨNG SHIPYARD · VŨNG TÀU · QUẢN LÝ NỘI BỘ KHO KHÍ</div>
+        </div>
+      </a>
+      <div class="ddc-header-actions">
+        <a href="https://kadaidung.github.io/ddc-gas-request/" target="_blank" class="btn btn-ghost-light btn-sm">Mở App Đề nghị ↗</a>
+        <button type="button" id="btn-zalo-shortcut" class="btn btn-zalo btn-sm">
+          Bot Zalo (<span id="header-zalo-mode">Mô phỏng</span>)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="nav-tabs" aria-label="Điều hướng chính">
+    <div class="nav-tabs-inner">
+      <button type="button" class="tab-btn active" data-tab="overview">Tổng quan</button>
+      <button type="button" class="tab-btn" data-tab="approvals">
+        Duyệt đề nghị <span id="tab-pending-count" class="tab-count" style="display:none;">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="transactions">Giao nhận</button>
+      <button type="button" class="tab-btn" data-tab="vouchers">
+        Nợ phiếu <span id="tab-voucher-count" class="tab-count" style="display:none;background:#b45309;">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="reports">Báo cáo &amp; Cấu hình</button>
+    </div>
+  </nav>
+
+  <div class="top-toolbar no-print">
+    <div class="top-toolbar-inner">
+      <div class="flex items-center gap-2" style="flex-wrap:wrap;">
+        <label for="global-date" class="form-label" style="margin:0;">Ngày kiểm tra:</label>
+        <input id="global-date" type="date" class="form-control" style="width:auto;padding:6px 10px;" />
+        <button type="button" id="btn-today" class="btn btn-outline btn-sm">Hôm nay</button>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="conn-status" class="badge badge-neutral">Đang kết nối...</span>
+        <button type="button" id="btn-sync-now" class="btn btn-outline btn-sm">Đồng bộ</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="container">
+    <!-- TAB 1: TỔNG QUAN -->
+    <section id="panel-overview" class="tab-panel active">
+      <div id="overview-pending-alert"></div>
+      <div id="overview-stock-grid" class="stock-grid"></div>
+
+      <div class="split-2col mt-4">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Thao tác nhanh</h2>
+              <p class="card-sub">Truy cập nhanh các nghiệp vụ chính trong ca trực.</p>
+            </div>
+          </div>
+          <div class="flex gap-2" style="flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" data-jump="approvals">Duyệt đề nghị cấp khí</button>
+            <button type="button" class="btn btn-outline" data-jump="transactions">Ghi nhận giao nhận</button>
+            <button type="button" class="btn btn-outline" data-jump="vouchers">Đối chiếu nợ phiếu</button>
+            <button type="button" class="btn btn-outline" data-jump="reports">Báo cáo &amp; Cấu hình Zalo</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Thông báo Bot Zalo gần nhất</h2>
+              <p class="card-sub">Tự động gửi lên Group Zalo mỗi khi kho bấm Duyệt (Cấp).</p>
+            </div>
+          </div>
+          <div id="overview-zalo-latest"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: DUYỆT ĐỀ NGHỊ -->
+    <section id="panel-approvals" class="tab-panel">
+      <div class="split-2col">
+        <div>
+          <div class="card mb-3">
+            <div class="card-header" style="margin-bottom:10px;">
+              <div>
+                <h2 class="card-title">Danh sách đề nghị cấp khí từ App Đề nghị</h2>
+                <p class="card-sub">Bấm <strong>Duyệt (Cấp)</strong> để xuất kho và kích hoạt <strong>Bot Zalo</strong> báo lên nhóm.</p>
+              </div>
+            </div>
+            <div class="flex items-center justify-between gap-2" style="flex-wrap:wrap;">
+              <div class="filter-pills" id="req-filter-pills">
+                <button type="button" class="pill-btn active" data-filter="pending">Chờ duyệt</button>
+                <button type="button" class="pill-btn" data-filter="approved">Đã duyệt (Đã cấp)</button>
+                <button type="button" class="pill-btn" data-filter="rejected">Từ chối</button>
+                <button type="button" class="pill-btn" data-filter="all">Tất cả</button>
+              </div>
+              <input id="req-search" type="search" class="form-control" style="max-width:240px;padding:7px 11px;" placeholder="Tìm tên, bộ phận, mã..." />
+            </div>
+          </div>
+          <div id="requests-list"></div>
+        </div>
+
+        <!-- Live Zalo Group Preview -->
+        <aside class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" style="color:var(--ddc-zalo);">💬 Group Zalo — Nhật ký Bot</h2>
+              <p class="card-sub" id="zalo-group-label">GROUP KHO KHÍ — ĐẠI DŨNG SHIPYARD</p>
+            </div>
+            <button type="button" id="btn-goto-zalo-cfg" class="btn btn-outline btn-sm">Cấu hình</button>
+          </div>
+          <div id="zalo-live-feed" class="zalo-preview-box"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 3: GIAO NHẬN -->
+    <section id="panel-transactions" class="tab-panel">
+      <div class="card mb-4">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Ghi nhận giao nhận trực tiếp</h2>
+            <p class="card-sub">Dùng cho nhập khí từ nhà cung cấp hoặc cấp trực tiếp tại kho.</p>
+          </div>
+          <div class="mode-switch" id="tx-mode-switch">
+            <button type="button" class="active" data-mode="issue">Cấp khí cho sản xuất</button>
+            <button type="button" data-mode="supplier">Giao nhận nhà cung cấp</button>
+          </div>
+        </div>
+
+        <form id="tx-form">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" id="tx-unit-label" for="tx-unit-select">Bộ phận / Tổ sản xuất *</label>
+              <select id="tx-unit-select" class="form-control"></select>
+              <input id="tx-supplier-input" type="text" class="form-control" placeholder="VD: NCC Khí Công Nghiệp Vũng Tàu" style="display:none;" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="tx-person">Họ và tên người giao / nhận *</label>
+              <input id="tx-person" type="text" class="form-control" placeholder="VD: Nguyễn Văn A" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="tx-gas">Loại khí *</label>
+              <select id="tx-gas" class="form-control" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" id="tx-full-label" for="tx-full-qty">Số lượng lấy mới (chai đầy) *</label>
+              <input id="tx-full-qty" type="number" min="0" value="1" class="form-control tabular" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" id="tx-empty-label" for="tx-empty-qty">Số vỏ rỗng trả về kho</label>
+              <input id="tx-empty-qty" type="number" min="0" value="0" class="form-control tabular" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="tx-note">Ghi chú</label>
+              <input id="tx-note" type="text" class="form-control" placeholder="Ghi chú thêm nếu có..." />
+            </div>
+            <div class="form-group full" id="tx-zalo-opt-wrap">
+              <label class="flex items-center gap-2" style="cursor:pointer;font-size:13.5px;font-weight:600;">
+                <input type="checkbox" id="tx-notify-zalo" checked />
+                Tự động gửi thông báo Bot Zalo lên Group khi lưu cấp khí này
+              </label>
+            </div>
+          </div>
+          <div class="mt-3">
+            <button type="submit" class="btn btn-primary">Lưu giao nhận</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Lịch sử giao nhận</h2>
+            <p class="card-sub">Tìm kiếm theo mã phiếu, bộ phận, người nhận hoặc lọc theo loại khí.</p>
+          </div>
+          <div class="flex gap-2" style="flex-wrap:wrap;">
+            <input id="tx-search" type="search" class="form-control" style="max-width:220px;padding:7px 11px;" placeholder="Tìm kiếm..." />
+            <select id="tx-filter-gas" class="form-control" style="width:auto;padding:7px 11px;"></select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="ddc-table">
+            <thead>
+              <tr>
+                <th>Ngày / Mã</th>
+                <th>Loại</th>
+                <th>Đơn vị / Người nhận</th>
+                <th>Loại khí</th>
+                <th>Chai đầy</th>
+                <th>Vỏ rỗng</th>
+                <th>Chứng từ</th>
+              </tr>
+            </thead>
+            <tbody id="tx-history-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: NỢ PHIẾU -->
+    <section id="panel-vouchers" class="tab-panel">
+      <div class="split-2col">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Quản lý chứng từ &amp; Nợ phiếu</h2>
+              <p class="card-sub">Chọn một hoặc nhiều giao dịch cùng đơn vị để ghép phiếu xuất/nhập kho.</p>
+            </div>
+            <div class="filter-pills" id="voucher-filter-pills">
+              <button type="button" class="pill-btn active" data-vfilter="pending">Chưa hoàn tất</button>
+              <button type="button" class="pill-btn" data-vfilter="completed">Đã hoàn tất</button>
+            </div>
+          </div>
+          <div id="vouchers-list"></div>
+        </div>
+
+        <aside class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Hoàn tất ghép phiếu</h2>
+              <p class="card-sub">Hoàn tất chứng từ không làm cộng/trừ lại tồn kho thực tế.</p>
+            </div>
+          </div>
+          <form id="voucher-form">
+            <div class="form-group mb-3">
+              <label class="form-label">Số giao dịch đã tích chọn</label>
+              <div id="voucher-selected-summary" class="badge badge-neutral" style="width:fit-content;">Chưa chọn giao dịch nào</div>
+            </div>
+            <div class="form-group mb-3">
+              <label class="form-label" for="v-req-no">Số phiếu yêu cầu</label>
+              <input id="v-req-no" type="text" class="form-control" placeholder="VD: PYC-2026-105" />
+            </div>
+            <div class="form-group mb-3">
+              <label class="form-label" for="v-issue-no">Số phiếu xuất / nhập kho *</label>
+              <input id="v-issue-no" type="text" class="form-control" placeholder="VD: PXK-2026-105" required />
+            </div>
+            <div class="form-group mb-3">
+              <label class="form-label" for="v-date">Ngày phiếu kho *</label>
+              <input id="v-date" type="date" class="form-control" required />
+            </div>
+            <button type="submit" class="btn btn-success btn-block">Hoàn tất chứng từ đã chọn</button>
+          </form>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 5: BÁO CÁO & CẤU HÌNH -->
+    <section id="panel-reports" class="tab-panel">
+      <div class="card mb-4">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Báo cáo Nhập – Xuất – Tồn theo ngày</h2>
+            <p class="card-sub" id="report-date-label">Ngày báo cáo</p>
+          </div>
+          <div class="flex gap-2 no-print" style="flex-wrap:wrap;">
+            <button type="button" id="btn-copy-report" class="btn btn-outline btn-sm">Sao chép báo cáo</button>
+            <button type="button" id="btn-print-report" class="btn btn-primary btn-sm">In / Lưu PDF</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="ddc-table">
+            <thead>
+              <tr>
+                <th>Loại khí</th>
+                <th>Tồn đầu (Đầy / Vỏ)</th>
+                <th>Nhập NCC</th>
+                <th>Xuất SX</th>
+                <th>Nhận vỏ</th>
+                <th>Trả vỏ NCC</th>
+                <th>Tồn cuối (Đầy / Vỏ)</th>
+                <th>Nợ phiếu</th>
+              </tr>
+            </thead>
+            <tbody id="report-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Kết nối Google Sheets (Apps Script) -->
+      <div class="card mb-4 no-print" id="sheets-config-section">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" style="color:var(--ok);">📊 Kết nối Google Sheets (Apps Script)</h2>
+            <p class="card-sub">Lưu toàn bộ Đề nghị, Giao nhận, Tồn kho &amp; Nhật ký Zalo trực tiếp lên Google Sheets để dùng mọi nơi (4G / Vercel).</p>
+          </div>
+          <span id="sheets-status-badge" class="badge badge-neutral">Chưa kết nối Sheet</span>
+        </div>
+
+        <form id="sheets-config-form">
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="form-label" for="cfg-sheets-url">Google Apps Script Web App URL (đuôi /exec)</label>
+              <input
+                id="cfg-sheets-url"
+                type="url"
+                class="form-control"
+                placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+              />
+            </div>
+          </div>
+          <div class="flex gap-2 mt-3" style="flex-wrap:wrap;">
+            <button type="submit" class="btn btn-success">Lưu &amp; Kết nối Google Sheets</button>
+            <button type="button" id="btn-test-sheets" class="btn btn-outline">Kiểm tra kết nối</button>
+            <button type="button" id="btn-copy-req-with-sheet" class="btn btn-outline">Sao chép link App Đề nghị (kèm Sheet)</button>
+            <button type="button" id="btn-disconnect-sheets" class="btn btn-danger-outline">Ngắt kết nối (dùng local)</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Cấu hình Bot Zalo -->
+      <div class="card mb-4 no-print" id="zalo-config-section">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" style="color:var(--ddc-zalo);">⚙️ Cấu hình Bot Zalo thông báo Group</h2>
+            <p class="card-sub">Chọn chế độ gửi tin khi thủ kho bấm <strong>Duyệt (Cấp)</strong> trên App Quản lý.</p>
+          </div>
+          <label class="flex items-center gap-2" style="cursor:pointer;font-weight:700;font-size:13.5px;">
+            <input type="checkbox" id="cfg-zalo-enabled" />
+            Bật Bot Zalo
+          </label>
+        </div>
+
+        <form id="zalo-config-form">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="cfg-zalo-mode">Chế độ kết nối Zalo</label>
+              <select id="cfg-zalo-mode" class="form-control">
+                <option value="simulate">Mô phỏng nội bộ (xem trước ngay, không cần cài đặt)</option>
+                <option value="webhook">Webhook / Cầu nối Bot Zalo (n8n, zca-js, server trung gian)</option>
+                <option value="zalo_oa">Zalo OA Official API (Group Messaging)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="cfg-zalo-group-name">Tên hiển thị Group Zalo</label>
+              <input id="cfg-zalo-group-name" type="text" class="form-control" placeholder="VD: GROUP KHO KHÍ — ĐẠI DŨNG SHIPYARD" />
+            </div>
+
+            <div class="form-group full zalo-mode-webhook" style="display:none;">
+              <label class="form-label" for="cfg-webhook-url">Webhook URL (n8n / Bot server / zca-js)</label>
+              <input id="cfg-webhook-url" type="url" class="form-control" placeholder="https://your-n8n-or-bot.example.com/webhook/zalo-group" />
+            </div>
+            <div class="form-group full zalo-mode-webhook" style="display:none;">
+              <label class="form-label" for="cfg-webhook-token">Bearer Token (tùy chọn)</label>
+              <input id="cfg-webhook-token" type="password" class="form-control" placeholder="Để trống nếu không yêu cầu xác thực" />
+            </div>
+
+            <div class="form-group zalo-mode-oa" style="display:none;">
+              <label class="form-label" for="cfg-oa-token">Zalo OA Access Token</label>
+              <input id="cfg-oa-token" type="password" class="form-control" placeholder="Nhập Access Token từ Zalo Developers" />
+            </div>
+            <div class="form-group zalo-mode-oa" style="display:none;">
+              <label class="form-label" for="cfg-oa-group-id">Zalo Group ID</label>
+              <input id="cfg-oa-group-id" type="text" class="form-control" placeholder="Nhập group_id của nhóm Zalo OA" />
+            </div>
+          </div>
+
+          <div class="flex gap-2 mt-3" style="flex-wrap:wrap;">
+            <button type="submit" class="btn btn-zalo">Lưu cấu hình Bot Zalo</button>
+            <button type="button" id="btn-test-zalo" class="btn btn-outline">Gửi tin nhắn test lên Group</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Quản lý danh mục -->
+      <div class="card no-print">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Quản lý Danh mục (Đồng bộ sang App Đề nghị)</h2>
+            <p class="card-sub">Thêm hoặc xóa bộ phận sản xuất và loại khí.</p>
+          </div>
+          <button type="button" id="btn-reset-demo" class="btn btn-danger-outline btn-sm">Đặt lại dữ liệu mẫu</button>
+        </div>
+
+        <div class="form-grid">
+          <div>
+            <label class="form-label">Danh sách Bộ phận</label>
+            <div id="catalog-depts" class="flex gap-2 mt-2" style="flex-wrap:wrap;"></div>
+            <div class="flex gap-2 mt-3">
+              <input id="new-dept-name" type="text" class="form-control" placeholder="Tên bộ phận mới..." />
+              <button type="button" id="btn-add-dept" class="btn btn-outline">Thêm</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="form-label">Danh sách Loại khí</label>
+            <div id="catalog-gases" class="flex gap-2 mt-2" style="flex-wrap:wrap;"></div>
+            <div class="flex gap-2 mt-3">
+              <input id="new-gas-name" type="text" class="form-control" placeholder="VD: Khí Oxy – 40L" />
+              <input id="new-gas-unit" type="text" class="form-control" style="max-width:90px;" placeholder="ĐVT" value="chai" />
+              <button type="button" id="btn-add-gas" class="btn btn-outline">Thêm</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="./store.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

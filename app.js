@@ -15,6 +15,32 @@
   let sheetsUrlDirty = false;
   let isSheetsActionBusy = false;
 
+  const MANAGER_NAME_KEY = 'ddc_manager_name_v2';
+  let editingRequestId = null;
+  let editingSupItems = [];
+  let isSavingEdit = false;
+
+  const managerNameInput = document.getElementById('manager-name');
+  function getManagerName() {
+    const val = (managerNameInput && managerNameInput.value || '').trim();
+    if (val) return val;
+    try {
+      return (localStorage.getItem(MANAGER_NAME_KEY) || '').trim() || 'Thủ kho';
+    } catch (_) {
+      return 'Thủ kho';
+    }
+  }
+  if (managerNameInput) {
+    try {
+      managerNameInput.value = localStorage.getItem(MANAGER_NAME_KEY) || '';
+    } catch (_) {}
+    managerNameInput.addEventListener('input', () => {
+      try {
+        localStorage.setItem(MANAGER_NAME_KEY, managerNameInput.value.trim());
+      } catch (_) {}
+    });
+  }
+
   function notifySaveFailure(saveRes, actionLabel) {
     const detail = saveRes && saveRes.error ? ` (${saveRes.error})` : '';
     DDCStore.showToast(
@@ -285,6 +311,9 @@
                   <button type="button" class="btn btn-success btn-approve" data-id="${DDCStore.escapeHTML(r.id)}" ${isBusy ? 'disabled' : ''}>
                     ${isBusy ? '⏳ Đang duyệt...' : approveLabel}
                   </button>
+                  <button type="button" class="btn btn-outline btn-edit-req" data-id="${DDCStore.escapeHTML(r.id)}" ${isBusy ? 'disabled' : ''}>
+                    ✏️ Sửa &amp; Duyệt
+                  </button>
                   <button type="button" class="btn btn-danger-outline btn-reject" data-id="${DDCStore.escapeHTML(r.id)}" ${isBusy ? 'disabled' : ''}>
                     ✕ Từ chối
                   </button>
@@ -292,6 +321,7 @@
               `
               : `
                 <div class="text-sm text-muted">
+                  ${r.approvedBy ? `Người duyệt: <strong>${DDCStore.escapeHTML(r.approvedBy)}</strong> · ` : ''}
                   ${r.transactionId ? `Mã phiếu kho: <strong>${DDCStore.escapeHTML(r.transactionId)}</strong> · ` : ''}
                   ${r.zaloStatus ? `Bot Zalo: <strong>${formatZaloStatusLabel(r.zaloStatus)}</strong>` : ''}
                   ${r.rejectReason ? `Lý do từ chối: <strong style="color:var(--danger);">${DDCStore.escapeHTML(r.rejectReason)}</strong>` : ''}
@@ -331,6 +361,28 @@
                 .join('')}</div>`
             : '';
 
+          const edits = Array.isArray(r.editHistory) ? r.editHistory : [];
+          const editHistoryHtml = edits.length
+            ? `<details class="audit-details">
+                <summary>🕒 Lịch sử chỉnh sửa (${edits.length} lần)</summary>
+                ${edits
+                  .map(
+                    (ed) => `
+                    <div class="audit-entry">
+                      <div><strong>${DDCStore.escapeHTML(ed.editorName)}</strong> · <span class="text-muted">${DDCStore.escapeHTML(ed.timeLabel || '')}</span></div>
+                      <div>Lý do: <em>${DDCStore.escapeHTML(ed.reason || '')}</em></div>
+                      <div>${(ed.changes || [])
+                        .map(
+                          (c) =>
+                            `• ${DDCStore.escapeHTML(c.field)}: <span class="diff-old">${DDCStore.escapeHTML(c.before)}</span> → <span class="diff-new">${DDCStore.escapeHTML(c.after)}</span>`
+                        )
+                        .join('<br/>')}</div>
+                    </div>`
+                  )
+                  .join('')}
+              </details>`
+            : '';
+
           return `
             <article class="req-card ${safeStatusClass}">
               <div class="flex items-center justify-between gap-2" style="flex-wrap:wrap;">
@@ -347,8 +399,9 @@
 
               ${metaHtml}
               ${photosHtml}
+              ${editHistoryHtml}
               ${r.note ? `<div class="text-sm text-muted mb-3">📝 Ghi chú: ${DDCStore.escapeHTML(r.note)}</div>` : ''}
-              ${isLow ? `<div class="text-sm mb-3" style="color:var(--danger);font-weight:600;">⚠️ Cảnh báo: Tồn kho hiện chỉ còn ${stock.closingFull} ${DDCStore.escapeHTML(gas.unit || 'chai')}.</div>` : ''}
+              ${isLow ? `<div class="text-sm mb-3" style="color:var(--danger);font-weight:700;">⛔ Không đủ tồn kho! Hiện chỉ còn ${stock.closingFull} ${DDCStore.escapeHTML(gas.unit || 'chai')} (không cho phép xuất âm — hãy nhập thêm NCC hoặc bấm Sửa &amp; Duyệt).</div>` : ''}
               ${actionsHtml}
             </article>
           `;
@@ -357,6 +410,9 @@
 
       container.querySelectorAll('.btn-approve').forEach((btn) => {
         btn.addEventListener('click', () => handleApproveRequest(btn.dataset.id));
+      });
+      container.querySelectorAll('.btn-edit-req').forEach((btn) => {
+        btn.addEventListener('click', () => openEditRequestModal(btn.dataset.id));
       });
       container.querySelectorAll('.btn-reject').forEach((btn) => {
         btn.addEventListener('click', () => handleRejectRequest(btn.dataset.id));
@@ -379,8 +435,329 @@
     }
   }
 
-  async function handleApproveRequest(requestId) {
-    if (approvingIds.has(requestId)) return;
+  /* ================= EDIT & AUDIT TRAIL MODAL ================= */
+  const editModal = document.getElementById('edit-req-modal');
+  const editForm = document.getElementById('edit-req-form');
+
+  function closeEditModal() {
+    editingRequestId = null;
+    editingSupItems = [];
+    if (editModal) editModal.classList.remove('open');
+  }
+
+  document.getElementById('btn-close-edit-modal').addEventListener('click', closeEditModal);
+  editModal.addEventListener('click', (ev) => {
+    if (ev.target === editModal) closeEditModal();
+  });
+
+  function formatSupplierItemsSummary(items) {
+    return (items || [])
+      .map((it) => {
+        const g = DDCStore.getGasById(state, it.gasId);
+        return `${g.shortName || g.name}: +${it.inQty} đầy / -${it.emptyReturn} vỏ`;
+      })
+      .join('; ');
+  }
+
+  function renderEditSupplierItems() {
+    const wrap = document.getElementById('edit-sup-items');
+    wrap.innerHTML = editingSupItems
+      .map((it, idx) => {
+        const g = DDCStore.getGasById(state, it.gasId);
+        return `
+          <div class="sup-edit-row" data-idx="${idx}">
+            <div class="form-group">
+              <label class="form-label">Loại khí</label>
+              <input type="text" class="form-control" value="${DDCStore.escapeHTML(g.name)}" disabled />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Nhập mới</label>
+              <input type="number" min="0" max="2000" value="${it.inQty}" class="form-control tabular edit-sup-in" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Trả vỏ</label>
+              <input type="number" min="0" max="2000" value="${it.emptyReturn}" class="form-control tabular edit-sup-empty" />
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+    wrap.querySelectorAll('.sup-edit-row').forEach((rowEl) => {
+      const idx = parseInt(rowEl.dataset.idx, 10);
+      rowEl.querySelector('.edit-sup-in').addEventListener('input', (ev) => {
+        editingSupItems[idx].inQty = Math.max(0, parseInt(ev.target.value, 10) || 0);
+      });
+      rowEl.querySelector('.edit-sup-empty').addEventListener('input', (ev) => {
+        editingSupItems[idx].emptyReturn = Math.max(0, parseInt(ev.target.value, 10) || 0);
+      });
+    });
+  }
+
+  function openEditRequestModal(requestId) {
+    const req = (state.requests || []).find((r) => r.id === requestId);
+    if (!req || req.status !== 'pending') {
+      DDCStore.showToast('Chỉ có thể chỉnh sửa yêu cầu đang chờ duyệt.', 'warn');
+      return;
+    }
+    editingRequestId = requestId;
+    document.getElementById('edit-req-id').value = requestId;
+    document.getElementById('edit-modal-title').textContent = `✏️ Chỉnh sửa yêu cầu ${requestId}`;
+    document.getElementById('edit-note').value = req.note || '';
+    document.getElementById('edit-editor-name').value = getManagerName() === 'Thủ kho' ? '' : getManagerName();
+    document.getElementById('edit-reason').value = '';
+
+    const isSup = req.requestType === 'supplier' && Array.isArray(req.items);
+    document.getElementById('edit-prod-fields').style.display = isSup ? 'none' : 'grid';
+    document.getElementById('edit-sup-fields').style.display = isSup ? 'block' : 'none';
+
+    if (isSup) {
+      document.getElementById('edit-sup-name').value = req.department || '';
+      document.getElementById('edit-sup-person').value = req.requesterName || '';
+      document.getElementById('edit-sup-phone').value = req.phone || '';
+      editingSupItems = req.items.map((x) => ({ gasId: x.gasId, inQty: Number(x.inQty || 0), emptyReturn: Number(x.emptyReturn || 0) }));
+      renderEditSupplierItems();
+    } else {
+      const deptSel = document.getElementById('edit-dept');
+      const depts = Array.from(new Set([...(state.departments || []), req.department].filter(Boolean)));
+      deptSel.innerHTML = depts.map((d) => `<option value="${DDCStore.escapeHTML(d)}">${DDCStore.escapeHTML(d)}</option>`).join('');
+      deptSel.value = req.department || '';
+
+      const gasSel = document.getElementById('edit-gas');
+      gasSel.innerHTML = (state.gases || [])
+        .map((g) => `<option value="${DDCStore.escapeHTML(g.id)}">${DDCStore.escapeHTML(g.name)}</option>`)
+        .join('');
+      gasSel.value = req.gasId || '';
+
+      document.getElementById('edit-name').value = req.requesterName || '';
+      document.getElementById('edit-phone').value = req.phone || '';
+      document.getElementById('edit-qty').value = Number(req.quantity || 0);
+      document.getElementById('edit-empty').value = Number(req.emptyReturn || 0);
+      document.getElementById('edit-has-voucher').value =
+        req.hasVoucher === true ? 'yes' : req.hasVoucher === false ? 'no' : 'none';
+      document.getElementById('edit-voucher-no').value = req.voucherNo || '';
+    }
+
+    editModal.classList.add('open');
+  }
+
+  function detectProdExchangeMeta(fullQty, emptyQty) {
+    if (fullQty === 0 && emptyQty > 0) return { code: 'return_only', label: 'Chỉ trả vỏ rỗng' };
+    if (fullQty > 0 && emptyQty === 0) return { code: 'new_only', label: 'Lấy mới không trả vỏ' };
+    if (fullQty > 0 && fullQty === emptyQty) return { code: 'exchange_1_1', label: 'Đổi vỏ 1-1' };
+    return { code: 'exchange_diff', label: 'Đổi khí lệch vỏ' };
+  }
+
+  async function saveEditedRequest(andApprove) {
+    if (isSavingEdit || !editingRequestId) return;
+    const editorName = document.getElementById('edit-editor-name').value.trim();
+    const reason = document.getElementById('edit-reason').value.trim();
+    if (!editorName) {
+      DDCStore.showToast('Vui lòng nhập tên quản trị viên / người sửa.', 'error');
+      return;
+    }
+    if (!reason) {
+      DDCStore.showToast('Vui lòng nhập lý do chỉnh sửa để lưu vào nhật ký.', 'error');
+      return;
+    }
+
+    // Save manager name for convenience
+    if (managerNameInput) {
+      managerNameInput.value = editorName;
+      try { localStorage.setItem(MANAGER_NAME_KEY, editorName); } catch (_) {}
+    }
+
+    isSavingEdit = true;
+    const btnOnly = document.getElementById('btn-save-edit-only');
+    const btnApp = document.getElementById('btn-save-and-approve');
+    btnOnly.disabled = true;
+    btnApp.disabled = true;
+
+    try {
+      const latest = await DDCStore.loadDB();
+      state = latest.state;
+      const req = (state.requests || []).find((r) => r.id === editingRequestId);
+      if (!req || req.status !== 'pending') {
+        DDCStore.showToast('Yêu cầu này đã được duyệt hoặc từ chối trước đó!', 'warn');
+        closeEditModal();
+        renderAll();
+        return;
+      }
+
+      const isSup = req.requestType === 'supplier' && Array.isArray(req.items);
+      const beforeSnap = {};
+      const afterSnap = {};
+      const changes = [];
+      const newNote = document.getElementById('edit-note').value.trim();
+
+      function trackChange(fieldLabel, oldVal, newVal) {
+        const oStr = String(oldVal ?? '');
+        const nStr = String(newVal ?? '');
+        if (oStr !== nStr) {
+          changes.push({ field: fieldLabel, before: oStr || '(trống)', after: nStr || '(trống)' });
+        }
+      }
+
+      if (isSup) {
+        const newSupName = document.getElementById('edit-sup-name').value.trim();
+        const newSupPerson = document.getElementById('edit-sup-person').value.trim();
+        const newSupPhone = document.getElementById('edit-sup-phone').value.trim();
+        if (!newSupName || !newSupPerson) {
+          DDCStore.showToast('Vui lòng nhập đủ tên Nhà cung cấp và người giao/nhận.', 'error');
+          return;
+        }
+        const cleanedItems = editingSupItems.map((x) => ({
+          gasId: x.gasId,
+          inQty: Math.max(0, parseInt(x.inQty, 10) || 0),
+          emptyReturn: Math.max(0, parseInt(x.emptyReturn, 10) || 0)
+        }));
+        if (!cleanedItems.some((x) => x.inQty > 0 || x.emptyReturn > 0)) {
+          DDCStore.showToast('Phải có ít nhất 1 loại khí có số lượng > 0.', 'error');
+          return;
+        }
+
+        beforeSnap.department = req.department;
+        beforeSnap.requesterName = req.requesterName;
+        beforeSnap.phone = req.phone || '';
+        beforeSnap.items = req.items;
+        beforeSnap.note = req.note || '';
+
+        trackChange('Nhà cung cấp', req.department, newSupName);
+        trackChange('Người giao/nhận', req.requesterName, newSupPerson);
+        trackChange('SĐT', req.phone || '', newSupPhone);
+        trackChange('Chi tiết khí NCC', formatSupplierItemsSummary(req.items), formatSupplierItemsSummary(cleanedItems));
+        trackChange('Ghi chú', req.note || '', newNote);
+
+        req.department = newSupName;
+        req.requesterName = newSupPerson;
+        req.phone = newSupPhone;
+        req.items = cleanedItems;
+        req.quantity = cleanedItems.reduce((s, x) => s + x.inQty, 0);
+        req.emptyReturn = cleanedItems.reduce((s, x) => s + x.emptyReturn, 0);
+        req.note = newNote;
+
+        afterSnap.department = req.department;
+        afterSnap.requesterName = req.requesterName;
+        afterSnap.phone = req.phone;
+        afterSnap.items = req.items;
+        afterSnap.note = req.note;
+      } else {
+        const newName = document.getElementById('edit-name').value.trim();
+        const newPhone = document.getElementById('edit-phone').value.trim();
+        const newDept = document.getElementById('edit-dept').value;
+        const newGasId = document.getElementById('edit-gas').value;
+        const newQty = Math.max(0, parseInt(document.getElementById('edit-qty').value, 10) || 0);
+        const newEmpty = Math.max(0, parseInt(document.getElementById('edit-empty').value, 10) || 0);
+        const vSel = document.getElementById('edit-has-voucher').value;
+        const newHasVoucher = newQty === 0 ? null : vSel === 'yes' ? true : vSel === 'no' ? false : null;
+        const newVoucherNo = newHasVoucher === true ? document.getElementById('edit-voucher-no').value.trim() : '';
+
+        if (!newName || !newDept || !newGasId || (newQty === 0 && newEmpty === 0)) {
+          DDCStore.showToast('Vui lòng nhập đầy đủ tên, bộ phận, loại khí và số lượng (> 0).', 'error');
+          return;
+        }
+
+        const oldGas = DDCStore.getGasById(state, req.gasId);
+        const newGas = DDCStore.getGasById(state, newGasId);
+        const oldVLabel = req.hasVoucher === true ? `Đã có (${req.voucherNo || '-'})` : req.hasVoucher === false ? 'Chưa có' : 'Không áp dụng';
+        const newVLabel = newHasVoucher === true ? `Đã có (${newVoucherNo || '-'})` : newHasVoucher === false ? 'Chưa có' : 'Không áp dụng';
+
+        beforeSnap.requesterName = req.requesterName;
+        beforeSnap.phone = req.phone || '';
+        beforeSnap.department = req.department;
+        beforeSnap.gasId = req.gasId;
+        beforeSnap.quantity = Number(req.quantity || 0);
+        beforeSnap.emptyReturn = Number(req.emptyReturn || 0);
+        beforeSnap.hasVoucher = req.hasVoucher;
+        beforeSnap.voucherNo = req.voucherNo || '';
+        beforeSnap.note = req.note || '';
+
+        trackChange('Người đổi khí', req.requesterName, newName);
+        trackChange('SĐT', req.phone || '', newPhone);
+        trackChange('Bộ phận', req.department, newDept);
+        trackChange('Loại khí', oldGas.name, newGas.name);
+        trackChange('Lấy khí mới', Number(req.quantity || 0), newQty);
+        trackChange('Trả vỏ rỗng', Number(req.emptyReturn || 0), newEmpty);
+        trackChange('Phiếu yêu cầu', oldVLabel, newVLabel);
+        trackChange('Ghi chú', req.note || '', newNote);
+
+        const exMeta = detectProdExchangeMeta(newQty, newEmpty);
+        req.requesterName = newName;
+        req.phone = newPhone;
+        req.department = newDept;
+        req.gasId = newGasId;
+        req.quantity = newQty;
+        req.emptyReturn = newEmpty;
+        req.exchangeType = exMeta.code;
+        req.exchangeLabel = exMeta.label;
+        req.hasVoucher = newHasVoucher;
+        req.voucherNo = newVoucherNo;
+        req.note = newNote;
+
+        afterSnap.requesterName = req.requesterName;
+        afterSnap.phone = req.phone;
+        afterSnap.department = req.department;
+        afterSnap.gasId = req.gasId;
+        afterSnap.quantity = req.quantity;
+        afterSnap.emptyReturn = req.emptyReturn;
+        afterSnap.hasVoucher = req.hasVoucher;
+        afterSnap.voucherNo = req.voucherNo;
+        afterSnap.note = req.note;
+      }
+
+      if (changes.length === 0) {
+        changes.push({ field: 'Kiểm tra xác nhận', before: 'Không đổi dữ liệu', after: 'Đã xác nhận đúng' });
+      }
+
+      const auditEntry = {
+        id: DDCStore.nextId('AUD', state.auditLogs || []),
+        requestId: req.id,
+        editorName,
+        editedAt: new Date().toISOString(),
+        timeLabel: `${DDCStore.nowTimeHM()} ${DDCStore.formatDateVN(DDCStore.todayISO())}`,
+        reason,
+        before: beforeSnap,
+        after: afterSnap,
+        changes
+      };
+
+      req.editHistory = [auditEntry, ...(req.editHistory || [])];
+      state.auditLogs = [auditEntry, ...(state.auditLogs || [])].slice(0, 200);
+
+      const saveRes = await DDCStore.saveDB(state, 'edit_request', { noMergeOnConflict: true });
+      if (!saveRes.ok) {
+        if (saveRes.conflict) {
+          DDCStore.showToast('Yêu cầu vừa được thủ kho khác cập nhật, vui lòng kiểm tra lại.', 'warn');
+          await refresh();
+          closeEditModal();
+          return;
+        }
+        notifySaveFailure(saveRes, `chỉnh sửa ${req.id}`);
+        return;
+      }
+
+      const targetId = req.id;
+      closeEditModal();
+      DDCStore.showToast(`Đã lưu chỉnh sửa ${targetId} & ghi nhật ký Audit Log!`, 'success');
+      renderAll();
+
+      if (andApprove) {
+        await handleApproveRequest(targetId);
+      }
+    } finally {
+      isSavingEdit = false;
+      btnOnly.disabled = false;
+      btnApp.disabled = false;
+    }
+  }
+
+  document.getElementById('btn-save-edit-only').addEventListener('click', () => saveEditedRequest(false));
+  editForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    saveEditedRequest(true);
+  });
+
+  async function handleApproveRequest(requestId, retryCount = 0) {
+    if (approvingIds.has(requestId) && retryCount === 0) return;
     approvingIds.add(requestId);
     renderApprovals();
 
@@ -388,29 +765,35 @@
       const latest = await DDCStore.loadDB();
       state = latest.state;
       const req = (state.requests || []).find((r) => r.id === requestId);
-      if (!req || req.status !== 'pending') {
-        DDCStore.showToast('Đề nghị này đã được xử lý trước đó.', 'warn');
+      const alreadyHasTx = (state.transactions || []).some((t) => t.sourceRequestId === requestId);
+      if (!req || req.status !== 'pending' || alreadyHasTx) {
+        DDCStore.showToast(
+          `⚠️ Đề nghị ${requestId} đã được thủ kho khác duyệt trước đó — hệ thống đã chặn trừ tồn lần 2!`,
+          'warn'
+        );
         renderAll();
         return;
       }
 
       const today = DDCStore.todayISO();
       const nowTime = DDCStore.nowTimeHM();
+      const approverName = getManagerName();
       const isSup = req.requestType === 'supplier' && Array.isArray(req.items) && req.items.length > 0;
       let txIdSummary = '';
       let zaloPayload = null;
 
       if (isSup) {
-        // Check negative empty stock warning for any item returning empties to supplier
+        // HARD BLOCK: Không cho phép trả vỏ rỗng vượt tồn vỏ
         for (const it of req.items) {
           const g = DDCStore.getGasById(state, it.gasId);
           const s = DDCStore.computeStockOnDate(state, it.gasId, today);
           const retEmpty = Math.abs(Number(it.emptyReturn || 0));
           if (retEmpty > 0 && s.closingEmpty - retEmpty < 0) {
-            const ok = window.confirm(
-              `Cảnh báo tồn vỏ rỗng âm!\nLoại khí "${g.name}" hiện còn ${s.closingEmpty} vỏ.\nTrả ${retEmpty} vỏ cho NCC sẽ làm tồn vỏ xuống ${s.closingEmpty - retEmpty}.\n\nTiếp tục duyệt?`
+            DDCStore.showToast(
+              `⛔ Không thể duyệt! Tồn vỏ rỗng "${g.name}" chỉ còn ${s.closingEmpty} vỏ, không đủ để trả ${retEmpty} vỏ cho NCC (cấm xuất âm kho).`,
+              'error'
             );
-            if (!ok) return;
+            return;
           }
         }
 
@@ -462,14 +845,13 @@
         const emptyRet = Math.abs(Number(req.emptyReturn || 0));
         const afterFull = stock.closingFull - qty;
 
+        // HARD BLOCK: Chặn hoàn toàn xuất âm kho (không cho phép xác nhận vượt tồn)
         if (qty > 0 && afterFull < 0) {
-          const confirmed = window.confirm(
-            `Cảnh báo tồn kho âm!\n` +
-              `Loại khí "${gas.name}" hiện chỉ còn ${stock.closingFull} ${gas.unit || 'chai'} đầy.\n` +
-              `Duyệt cấp ${qty} ${gas.unit || 'chai'} sẽ làm tồn kho xuống ${afterFull}.\n\n` +
-              `Bạn có chắc chắn muốn tiếp tục duyệt?`
+          DDCStore.showToast(
+            `⛔ Không thể duyệt! Tồn kho "${gas.name}" chỉ còn ${stock.closingFull} ${gas.unit || 'chai'} đầy, không đủ để xuất ${qty}. Hệ thống không cho phép xuất âm kho!`,
+            'error'
           );
-          if (!confirmed) return;
+          return;
         }
 
         const txId = DDCStore.nextId('KHI', state.transactions || []);
@@ -513,20 +895,40 @@
         };
       }
 
-      // Trigger Bot Zalo notification!
-      const zaloLog = await DDCStore.dispatchZaloNotification(state, zaloPayload);
-
+      // Mark approved & SAVE ATOMICALLY FIRST with noMergeOnConflict:true
+      // -> Nếu 2 thủ kho bấm duyệt cùng lúc, chỉ 1 người ghi thành công và trừ tồn 1 lần!
       req.status = 'approved';
       req.approvedAt = new Date().toISOString();
-      req.approvedBy = 'Thủ kho';
+      req.approvedBy = approverName;
       req.transactionId = txIdSummary;
-      req.zaloStatus = zaloLog.status;
 
-      const saveRes = await DDCStore.saveDB(state, 'approve_request');
+      const saveRes = await DDCStore.saveDB(state, 'approve_request', { noMergeOnConflict: true });
       if (!saveRes.ok) {
+        if (saveRes.conflict) {
+          const fresh = saveRes.serverState || (await DDCStore.loadDB()).state;
+          state = fresh;
+          const freshReq = (fresh.requests || []).find((r) => r.id === requestId);
+          const freshHasTx = (fresh.transactions || []).some((t) => t.sourceRequestId === requestId);
+          if (!freshReq || freshReq.status !== 'pending' || freshHasTx) {
+            DDCStore.showToast(
+              `⚠️ Đề nghị ${requestId} vừa được thủ kho khác duyệt trước đó — hệ thống đã chặn trừ tồn lần 2!`,
+              'warn'
+            );
+            return;
+          }
+          // Unrelated concurrent update (e.g. another request added) -> retry once safely
+          if (retryCount < 1) {
+            return await handleApproveRequest(requestId, retryCount + 1);
+          }
+        }
         notifySaveFailure(saveRes, `duyệt ${req.id}`);
         return;
       }
+
+      // Chỉ bắn Bot Zalo SAU KHI trừ tồn & lưu duyệt thành công (không bắn trùng!)
+      const zaloLog = await DDCStore.dispatchZaloNotification(state, zaloPayload);
+      req.zaloStatus = zaloLog.status;
+      await DDCStore.saveDB(state, 'zalo_log_update');
 
       if (zaloLog.status === 'sent') {
         DDCStore.showToast(`Đã duyệt ${req.id} (${txIdSummary}) & Bot Zalo đã báo lên Group!`, 'zalo');
@@ -743,6 +1145,40 @@
 
     // Zalo Config form (preserve unsaved edits across 4s auto-refresh)
     populateZaloConfigForm(false);
+
+    // Render Audit Log table
+    const auditLogs = state.auditLogs || [];
+    const auditCountEl = document.getElementById('audit-log-count');
+    if (auditCountEl) auditCountEl.textContent = `${auditLogs.length} lượt sửa`;
+    const auditBody = document.getElementById('audit-log-body');
+    if (auditBody) {
+      if (!auditLogs.length) {
+        auditBody.innerHTML = '<tr><td colspan="4" class="empty-state">Chưa có lượt chỉnh sửa yêu cầu nào.</td></tr>';
+      } else {
+        auditBody.innerHTML = auditLogs
+          .slice(0, 50)
+          .map(
+            (a) => `
+            <tr>
+              <td class="tabular">
+                <strong>${DDCStore.escapeHTML(a.requestId || a.id)}</strong><br/>
+                <span class="text-sm text-muted">${DDCStore.escapeHTML(a.timeLabel || '')}</span>
+              </td>
+              <td><strong>${DDCStore.escapeHTML(a.editorName || '—')}</strong></td>
+              <td>${DDCStore.escapeHTML(a.reason || '—')}</td>
+              <td class="text-sm">
+                ${(a.changes || [])
+                  .map(
+                    (c) =>
+                      `• ${DDCStore.escapeHTML(c.field)}: <span class="diff-old">${DDCStore.escapeHTML(c.before)}</span> → <span class="diff-new">${DDCStore.escapeHTML(c.after)}</span>`
+                  )
+                  .join('<br/>')}
+              </td>
+            </tr>`
+          )
+          .join('');
+      }
+    }
 
     // Catalogs
     const deptWrap = document.getElementById('catalog-depts');
@@ -967,22 +1403,20 @@
       const afterFull = stock.closingFull + fullDelta;
       const afterEmpty = stock.closingEmpty + emptyDelta;
 
-      const negWarnings = [];
+      // HARD BLOCK: Không cho phép xuất âm kho (chặn hoàn toàn, không cho xác nhận vượt tồn)
       if (!isSupplier && fullQty > 0 && afterFull < 0) {
-        negWarnings.push(
-          `• Chai đầy "${gas.name}" hiện còn ${stock.closingFull}, xuất ${fullQty} sẽ xuống ${afterFull}`
+        DDCStore.showToast(
+          `⛔ Không thể xuất kho! "${gas.name}" chỉ còn ${stock.closingFull} ${gas.unit || 'chai'} đầy, không đủ để xuất ${fullQty} (cấm xuất âm kho).`,
+          'error'
         );
+        return;
       }
       if (isSupplier && emptyQty > 0 && afterEmpty < 0) {
-        negWarnings.push(
-          `• Vỏ rỗng "${gas.name}" hiện còn ${stock.closingEmpty}, trả NCC ${emptyQty} sẽ xuống ${afterEmpty}`
+        DDCStore.showToast(
+          `⛔ Không thể trả vỏ NCC! "${gas.name}" chỉ còn ${stock.closingEmpty} vỏ rỗng, không đủ để trả ${emptyQty} vỏ (cấm âm tồn vỏ).`,
+          'error'
         );
-      }
-      if (negWarnings.length > 0) {
-        const confirmed = window.confirm(
-          `Cảnh báo tồn kho âm!\n${negWarnings.join('\n')}\n\nBạn có chắc chắn muốn lưu giao dịch này?`
-        );
-        if (!confirmed) return;
+        return;
       }
 
       const txId = DDCStore.nextId('KHI', state.transactions || []);

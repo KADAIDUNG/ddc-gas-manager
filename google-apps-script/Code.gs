@@ -28,6 +28,7 @@ var SHEET_REQUESTS = 'DeNghi';
 var SHEET_TRANSACTIONS = 'LichSuCapPhat';
 var SHEET_DEPARTMENTS = 'DanhMucBoPhan';
 var SHEET_ZALO = 'ZaloLogs';
+var SHEET_AUDIT = 'AuditLogs';
 var CHUNK_SIZE = 45000;
 
 function jsonOutput(obj) {
@@ -355,6 +356,28 @@ function syncReadableSheets(ss, state) {
   });
   shZalo.clearContents();
   shZalo.getRange(1, 1, zaloRows.length, zaloHeader.length).setValues(zaloRows);
+
+  // 6. AuditLogs (Lưu người sửa, thời gian, lý do, dữ liệu trước/sau)
+  var shAudit = getOrCreateSheet(ss, SHEET_AUDIT, false);
+  var auditHeader = ['Mã Audit', 'Mã ĐN', 'Thời Gian', 'Người Sửa', 'Lý Do', 'Chi Tiết Thay Đổi', 'Dữ Liệu Trước (JSON)', 'Dữ Liệu Sau (JSON)'];
+  var auditRows = [auditHeader];
+  (state.auditLogs || []).forEach(function (a) {
+    var diffSummary = (a.changes || []).map(function (c) {
+      return (c.field || '') + ': ' + (c.before || '') + ' -> ' + (c.after || '');
+    }).join(' | ');
+    auditRows.push([
+      sanitizeSheetCell(a.id || ''),
+      sanitizeSheetCell(a.requestId || ''),
+      sanitizeSheetCell(a.timeLabel || a.editedAt || ''),
+      sanitizeSheetCell(a.editorName || ''),
+      sanitizeSheetCell(a.reason || ''),
+      sanitizeSheetCell(diffSummary),
+      sanitizeSheetCell(JSON.stringify(a.before || {})),
+      sanitizeSheetCell(JSON.stringify(a.after || {}))
+    ]);
+  });
+  shAudit.clearContents();
+  shAudit.getRange(1, 1, auditRows.length, auditHeader.length).setValues(auditRows);
 }
 
 function doGet(e) {
@@ -520,6 +543,23 @@ function doPost(e) {
 
     if (!isForceReset && currentState) {
       syncOpeningStockFromSheet(ss, incomingState, currentState);
+    }
+
+    // Server-side guard: chống trùng giao dịch cho cùng 1 đề nghị (2 thủ kho duyệt cùng lúc)
+    if (Array.isArray(incomingState.transactions)) {
+      var seenSrc = {};
+      var dedupedTxs = [];
+      for (var ti = 0; ti < incomingState.transactions.length; ti++) {
+        var txItem = incomingState.transactions[ti];
+        if (!txItem) continue;
+        if (txItem.sourceRequestId) {
+          var sKey = String(txItem.sourceRequestId) + '::' + String(txItem.gasId || '') + '::' + String(txItem.type || '');
+          if (seenSrc[sKey]) continue;
+          seenSrc[sKey] = true;
+        }
+        dedupedTxs.push(txItem);
+      }
+      incomingState.transactions = dedupedTxs;
     }
 
     incomingState.revision = currentRev + 1;

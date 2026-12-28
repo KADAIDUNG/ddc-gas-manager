@@ -220,13 +220,28 @@
     return map[status] || DDCStore.escapeHTML(status);
   }
 
+  function openMgrLightbox(src) {
+    const lb = document.getElementById('mgr-photo-lightbox');
+    const img = document.getElementById('mgr-lightbox-img');
+    if (lb && img) {
+      img.src = src;
+      lb.classList.add('open');
+    }
+  }
+  const mgrLbEl = document.getElementById('mgr-photo-lightbox');
+  if (mgrLbEl) {
+    mgrLbEl.addEventListener('click', () => mgrLbEl.classList.remove('open'));
+  }
+
   function renderApprovals() {
     const q = (document.getElementById('req-search').value || '').trim().toLowerCase();
     const list = (state.requests || []).filter((r) => {
       if (reqFilter !== 'all' && r.status !== reqFilter) return false;
       if (!q) return true;
-      const gas = DDCStore.getGasById(state, r.gasId);
-      const hay = `${r.id} ${r.requesterName} ${r.department} ${gas.name}`.toLowerCase();
+      const itemsText = Array.isArray(r.items)
+        ? r.items.map((it) => DDCStore.getGasById(state, it.gasId).name).join(' ')
+        : DDCStore.getGasById(state, r.gasId).name;
+      const hay = `${r.id} ${r.requesterName} ${r.phone || ''} ${r.department} ${itemsText} ${r.exchangeLabel || ''} ${r.voucherNo || ''}`.toLowerCase();
       return hay.includes(q);
     });
 
@@ -238,24 +253,37 @@
       const today = DDCStore.todayISO();
       container.innerHTML = list
         .map((r) => {
+          const isSup = r.requestType === 'supplier';
           const gas = DDCStore.getGasById(state, r.gasId);
           const stock = DDCStore.computeStockOnDate(state, r.gasId, today);
-          const isLow = r.status === 'pending' && stock.closingFull < r.quantity;
+          const isLow = !isSup && r.status === 'pending' && Number(r.quantity || 0) > 0 && stock.closingFull < r.quantity;
           const statusBadge =
             r.status === 'approved'
-              ? '<span class="badge badge-approved">✓ Đã duyệt (Đã cấp)</span>'
+              ? '<span class="badge badge-approved">✓ Đã duyệt</span>'
               : r.status === 'rejected'
               ? '<span class="badge badge-rejected">✕ Đã từ chối</span>'
               : '<span class="badge badge-pending">⏳ Chờ duyệt</span>';
 
+          const exchangeBadge = r.exchangeLabel
+            ? `<span class="badge badge-neutral">${DDCStore.escapeHTML(r.exchangeLabel)}</span>`
+            : '';
+
+          const voucherBadge =
+            !isSup && r.exchangeType !== 'return_only' && r.hasVoucher !== undefined && r.hasVoucher !== null
+              ? r.hasVoucher
+                ? `<span class="badge badge-approved">Đã có phiếu YC${r.voucherNo ? ': ' + DDCStore.escapeHTML(r.voucherNo) : ''}</span>`
+                : '<span class="badge badge-pending">Chưa có phiếu YC</span>'
+              : '';
+
           const isBusy = approvingIds.has(r.id);
           const safeStatusClass = ['pending', 'approved', 'rejected'].includes(r.status) ? `is-${r.status}` : '';
+          const approveLabel = isSup ? '✓ Duyệt nhập NCC &amp; Báo Zalo' : '✓ Duyệt (Cấp) &amp; Báo Group Zalo';
           const actionsHtml =
             r.status === 'pending'
               ? `
                 <div class="flex gap-2" style="flex-wrap:wrap;">
                   <button type="button" class="btn btn-success btn-approve" data-id="${DDCStore.escapeHTML(r.id)}" ${isBusy ? 'disabled' : ''}>
-                    ${isBusy ? '⏳ Đang duyệt...' : '✓ Duyệt (Cấp) &amp; Báo Group Zalo'}
+                    ${isBusy ? '⏳ Đang duyệt...' : approveLabel}
                   </button>
                   <button type="button" class="btn btn-danger-outline btn-reject" data-id="${DDCStore.escapeHTML(r.id)}" ${isBusy ? 'disabled' : ''}>
                     ✕ Từ chối
@@ -264,11 +292,44 @@
               `
               : `
                 <div class="text-sm text-muted">
-                  ${r.transactionId ? `Mã phiếu xuất: <strong>${DDCStore.escapeHTML(r.transactionId)}</strong> · ` : ''}
+                  ${r.transactionId ? `Mã phiếu kho: <strong>${DDCStore.escapeHTML(r.transactionId)}</strong> · ` : ''}
                   ${r.zaloStatus ? `Bot Zalo: <strong>${formatZaloStatusLabel(r.zaloStatus)}</strong>` : ''}
                   ${r.rejectReason ? `Lý do từ chối: <strong style="color:var(--danger);">${DDCStore.escapeHTML(r.rejectReason)}</strong>` : ''}
                 </div>
               `;
+
+          let metaHtml = '';
+          if (isSup && Array.isArray(r.items)) {
+            const rowsHtml = r.items
+              .map((it) => {
+                const g = DDCStore.getGasById(state, it.gasId);
+                return `<div>• <strong>${DDCStore.escapeHTML(g.name)}</strong>: Nhập <strong style="color:var(--ok);">+${it.inQty}</strong> đầy · Trả vỏ <strong style="color:var(--ddc-red);">−${it.emptyReturn}</strong></div>`;
+              })
+              .join('');
+            metaHtml = `
+              <div class="req-meta-grid tabular">
+                <div>🚚 Nhà cung cấp: <strong>${DDCStore.escapeHTML(r.department)}</strong></div>
+                <div>👤 Người giao/nhận: <strong>${DDCStore.escapeHTML(r.requesterName)}</strong>${r.phone ? ` (${DDCStore.escapeHTML(r.phone)})` : ''}</div>
+                <div style="grid-column:1 / -1;">${rowsHtml}</div>
+              </div>
+            `;
+          } else {
+            metaHtml = `
+              <div class="req-meta-grid tabular">
+                <div>👤 Người đổi khí: <strong>${DDCStore.escapeHTML(r.requesterName)}</strong>${r.phone ? ` · 📞 <strong>${DDCStore.escapeHTML(r.phone)}</strong>` : ''}</div>
+                <div>🏭 Bộ phận: <strong>${DDCStore.escapeHTML(r.department)}</strong></div>
+                <div>🧯 Loại khí: <strong>${DDCStore.escapeHTML(gas.name)}</strong></div>
+                <div>📦 Lấy mới: <strong style="color:var(--ddc-red);font-size:15px;">${r.quantity || 0}</strong> ${DDCStore.escapeHTML(gas.unit || 'chai')} · Trả vỏ: <strong style="color:var(--ok);">${r.emptyReturn || 0}</strong></div>
+              </div>
+            `;
+          }
+
+          const photos = Array.isArray(r.photos) ? r.photos : [];
+          const photosHtml = photos.length
+            ? `<div class="mgr-photo-row">${photos
+                .map((src, idx) => `<img src="${DDCStore.escapeHTML(src)}" alt="Ảnh minh chứng ${idx + 1}" class="mgr-photo-thumb" />`)
+                .join('')}</div>`
+            : '';
 
           return `
             <article class="req-card ${safeStatusClass}">
@@ -277,18 +338,15 @@
                   <strong>${DDCStore.escapeHTML(r.id)}</strong>
                   <span class="text-sm text-muted"> · Gửi lúc ${DDCStore.escapeHTML(r.requestTime || '')} (${DDCStore.escapeHTML(DDCStore.formatDateVN(r.requestDate))})</span>
                 </div>
-                ${statusBadge}
-              </div>
-
-              <div class="req-meta-grid tabular">
-                <div>👤 Người nhận: <strong>${DDCStore.escapeHTML(r.requesterName)}</strong></div>
-                <div>🏭 Bộ phận: <strong>${DDCStore.escapeHTML(r.department)}</strong></div>
-                <div>🧯 Loại khí: <strong>${DDCStore.escapeHTML(gas.name)}</strong></div>
-                <div>📦 Số lượng: <strong style="color:var(--ddc-red);font-size:15px;">${r.quantity} ${DDCStore.escapeHTML(gas.unit || 'chai')}</strong>
-                  ${Number(r.emptyReturn) > 0 ? ` <span class="text-muted">(trả ${r.emptyReturn} vỏ)</span>` : ''}
+                <div class="flex items-center gap-2" style="flex-wrap:wrap;">
+                  ${exchangeBadge}
+                  ${voucherBadge}
+                  ${statusBadge}
                 </div>
               </div>
 
+              ${metaHtml}
+              ${photosHtml}
               ${r.note ? `<div class="text-sm text-muted mb-3">📝 Ghi chú: ${DDCStore.escapeHTML(r.note)}</div>` : ''}
               ${isLow ? `<div class="text-sm mb-3" style="color:var(--danger);font-weight:600;">⚠️ Cảnh báo: Tồn kho hiện chỉ còn ${stock.closingFull} ${DDCStore.escapeHTML(gas.unit || 'chai')}.</div>` : ''}
               ${actionsHtml}
@@ -302,6 +360,9 @@
       });
       container.querySelectorAll('.btn-reject').forEach((btn) => {
         btn.addEventListener('click', () => handleRejectRequest(btn.dataset.id));
+      });
+      container.querySelectorAll('.mgr-photo-thumb').forEach((img) => {
+        img.addEventListener('click', () => openMgrLightbox(img.src));
       });
     }
 
@@ -333,64 +394,132 @@
         return;
       }
 
-      const gas = DDCStore.getGasById(state, req.gasId);
       const today = DDCStore.todayISO();
-      const stock = DDCStore.computeStockOnDate(state, req.gasId, today);
-      const qty = Math.abs(Number(req.quantity || 0));
-      const afterFull = stock.closingFull - qty;
+      const nowTime = DDCStore.nowTimeHM();
+      const isSup = req.requestType === 'supplier' && Array.isArray(req.items) && req.items.length > 0;
+      let txIdSummary = '';
+      let zaloPayload = null;
 
-      if (afterFull < 0) {
-        const confirmed = window.confirm(
-          `Cảnh báo tồn kho âm!\n` +
-            `Loại khí "${gas.name}" hiện chỉ còn ${stock.closingFull} ${gas.unit || 'chai'} đầy.\n` +
-            `Duyệt cấp ${qty} ${gas.unit || 'chai'} sẽ làm tồn kho xuống ${afterFull}.\n\n` +
-            `Bạn có chắc chắn muốn tiếp tục duyệt?`
-        );
-        if (!confirmed) return;
+      if (isSup) {
+        // Check negative empty stock warning for any item returning empties to supplier
+        for (const it of req.items) {
+          const g = DDCStore.getGasById(state, it.gasId);
+          const s = DDCStore.computeStockOnDate(state, it.gasId, today);
+          const retEmpty = Math.abs(Number(it.emptyReturn || 0));
+          if (retEmpty > 0 && s.closingEmpty - retEmpty < 0) {
+            const ok = window.confirm(
+              `Cảnh báo tồn vỏ rỗng âm!\nLoại khí "${g.name}" hiện còn ${s.closingEmpty} vỏ.\nTrả ${retEmpty} vỏ cho NCC sẽ làm tồn vỏ xuống ${s.closingEmpty - retEmpty}.\n\nTiếp tục duyệt?`
+            );
+            if (!ok) return;
+          }
+        }
+
+        const createdIds = [];
+        const zaloItems = [];
+        for (const it of req.items) {
+          const g = DDCStore.getGasById(state, it.gasId);
+          const txId = DDCStore.nextId('KHI', state.transactions || []);
+          const inQty = Math.abs(Number(it.inQty || 0));
+          const retEmpty = Math.abs(Number(it.emptyReturn || 0));
+          const newTx = {
+            id: txId,
+            type: 'supplier',
+            date: today,
+            time: nowTime,
+            unit: req.department,
+            personName: req.requesterName,
+            phone: req.phone || '',
+            gasId: it.gasId,
+            fullDelta: inQty,
+            emptyDelta: -retEmpty,
+            voucherStatus: 'pending',
+            requestVoucherNo: req.id,
+            issueVoucherNo: '',
+            voucherDate: '',
+            note: req.note || `Nhập NCC từ đề nghị ${req.id}`,
+            sourceRequestId: req.id
+          };
+          state.transactions = [newTx, ...(state.transactions || [])];
+          createdIds.push(txId);
+          zaloItems.push({ gasName: g.name, unit: g.unit || 'chai', inQty, emptyReturn: retEmpty });
+        }
+        txIdSummary = createdIds.join(', ');
+        zaloPayload = {
+          requestType: 'supplier',
+          requesterName: req.requesterName,
+          phone: req.phone || '',
+          department: req.department,
+          supplierItems: zaloItems,
+          txId: txIdSummary,
+          requestId: req.id,
+          timeStr: nowTime,
+          dateStr: DDCStore.formatDateVN(today)
+        };
+      } else {
+        const gas = DDCStore.getGasById(state, req.gasId);
+        const stock = DDCStore.computeStockOnDate(state, req.gasId, today);
+        const qty = Math.abs(Number(req.quantity || 0));
+        const emptyRet = Math.abs(Number(req.emptyReturn || 0));
+        const afterFull = stock.closingFull - qty;
+
+        if (qty > 0 && afterFull < 0) {
+          const confirmed = window.confirm(
+            `Cảnh báo tồn kho âm!\n` +
+              `Loại khí "${gas.name}" hiện chỉ còn ${stock.closingFull} ${gas.unit || 'chai'} đầy.\n` +
+              `Duyệt cấp ${qty} ${gas.unit || 'chai'} sẽ làm tồn kho xuống ${afterFull}.\n\n` +
+              `Bạn có chắc chắn muốn tiếp tục duyệt?`
+          );
+          if (!confirmed) return;
+        }
+
+        const txId = DDCStore.nextId('KHI', state.transactions || []);
+        const isReturnOnly = req.exchangeType === 'return_only' || qty === 0;
+        const newTx = {
+          id: txId,
+          type: 'issue',
+          date: today,
+          time: nowTime,
+          unit: req.department,
+          personName: req.requesterName,
+          phone: req.phone || '',
+          gasId: req.gasId,
+          fullDelta: -qty,
+          emptyDelta: emptyRet,
+          voucherStatus: isReturnOnly ? 'completed' : 'pending',
+          requestVoucherNo: req.voucherNo || req.id,
+          issueVoucherNo: isReturnOnly ? 'TRA-VO' : '',
+          voucherDate: isReturnOnly ? today : '',
+          note: req.note || `Duyệt từ đề nghị ${req.id}`,
+          sourceRequestId: req.id
+        };
+        state.transactions = [newTx, ...(state.transactions || [])];
+        txIdSummary = txId;
+        zaloPayload = {
+          requestType: 'production',
+          requesterName: req.requesterName,
+          phone: req.phone || '',
+          department: req.department,
+          gasName: gas.name,
+          unit: gas.unit || 'chai',
+          quantity: qty,
+          emptyReturn: emptyRet,
+          exchangeLabel: req.exchangeLabel || '',
+          hasVoucher: req.hasVoucher,
+          voucherNo: req.voucherNo || '',
+          txId,
+          requestId: req.id,
+          timeStr: nowTime,
+          dateStr: DDCStore.formatDateVN(today)
+        };
       }
 
-      const nowTime = DDCStore.nowTimeHM();
-      const txId = DDCStore.nextId('KHI', state.transactions || []);
-
-      const newTx = {
-        id: txId,
-        type: 'issue',
-        date: today,
-        time: nowTime,
-        unit: req.department,
-        personName: req.requesterName,
-        phone: '',
-        gasId: req.gasId,
-        fullDelta: -qty,
-        emptyDelta: Math.abs(Number(req.emptyReturn || 0)),
-        voucherStatus: 'pending',
-        requestVoucherNo: req.id,
-        issueVoucherNo: '',
-        voucherDate: '',
-        note: req.note || `Duyệt từ đề nghị ${req.id}`,
-        sourceRequestId: req.id
-      };
-
-      state.transactions = [newTx, ...(state.transactions || [])];
-
       // Trigger Bot Zalo notification!
-      const zaloLog = await DDCStore.dispatchZaloNotification(state, {
-        requesterName: req.requesterName,
-        department: req.department,
-        gasName: gas.name,
-        unit: gas.unit || 'chai',
-        quantity: qty,
-        emptyReturn: req.emptyReturn || 0,
-        txId,
-        requestId: req.id,
-        timeStr: nowTime,
-        dateStr: DDCStore.formatDateVN(today)
-      });
+      const zaloLog = await DDCStore.dispatchZaloNotification(state, zaloPayload);
 
       req.status = 'approved';
       req.approvedAt = new Date().toISOString();
       req.approvedBy = 'Thủ kho';
-      req.transactionId = txId;
+      req.transactionId = txIdSummary;
       req.zaloStatus = zaloLog.status;
 
       const saveRes = await DDCStore.saveDB(state, 'approve_request');
@@ -400,13 +529,13 @@
       }
 
       if (zaloLog.status === 'sent') {
-        DDCStore.showToast(`Đã duyệt ${req.id} (${txId}) & Bot Zalo đã báo lên Group!`, 'zalo');
+        DDCStore.showToast(`Đã duyệt ${req.id} (${txIdSummary}) & Bot Zalo đã báo lên Group!`, 'zalo');
       } else if (zaloLog.status === 'simulated') {
-        DDCStore.showToast(`Đã duyệt ${req.id} (${txId}) & tạo tin nhắn Bot Zalo (Mô phỏng).`, 'zalo');
+        DDCStore.showToast(`Đã duyệt ${req.id} (${txIdSummary}) & tạo tin nhắn Bot Zalo (Mô phỏng).`, 'zalo');
       } else if (zaloLog.status === 'error') {
         DDCStore.showToast(`Đã duyệt ${req.id}, nhưng gửi Zalo lỗi: ${zaloLog.detail}`, 'warn');
       } else {
-        DDCStore.showToast(`Đã duyệt & xuất kho ${req.id} (${txId}).`, 'success');
+        DDCStore.showToast(`Đã duyệt & cập nhật kho ${req.id} (${txIdSummary}).`, 'success');
       }
     } finally {
       approvingIds.delete(requestId);

@@ -196,6 +196,37 @@
       font-weight: 700;
       padding: 0 2px;
     }
+    .mgr-photo-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin: 8px 0 12px;
+    }
+    .mgr-photo-thumb {
+      width: 64px;
+      height: 64px;
+      border-radius: 8px;
+      object-fit: cover;
+      border: 1px solid var(--border-strong);
+      cursor: pointer;
+    }
+    .mgr-lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.85);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 200;
+      padding: 20px;
+    }
+    .mgr-lightbox.open { display: flex; }
+    .mgr-lightbox img {
+      max-width: 100%;
+      max-height: 88vh;
+      border-radius: 12px;
+      box-shadow: var(--shadow-lg);
+    }
     @media (max-width: 960px) {
       .split-2col { grid-template-columns: 1fr; }
     }
@@ -605,6 +636,10 @@
       </div>
     </section>
   </main>
+
+  <div id="mgr-photo-lightbox" class="mgr-lightbox" role="dialog" aria-label="Xem ảnh minh chứng">
+    <img id="mgr-lightbox-img" src="" alt="Ảnh minh chứng" />
+  </div>
 
   <script src="./store.js"></script>
   <script src="./app.js"></script>

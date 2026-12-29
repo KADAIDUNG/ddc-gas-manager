@@ -137,10 +137,22 @@
       return r.items.map((it) => ({
         gasId: it.gasId,
         fullQty: Math.abs(Number(it.fullQty != null ? it.fullQty : it.quantity || 0)),
-        emptyReturn: Math.abs(Number(it.emptyReturn || 0))
+        emptyReturn: Math.abs(Number(it.emptyReturn || 0)),
+        voucherMode: it.voucherMode || (it.voucherNo ? 'new' : 'none'),
+        voucherQty: Math.max(0, Number(it.voucherQty || 0)),
+        voucherNo: it.voucherNo || '',
+        oldOffset: Math.max(0, Number(it.oldOffset || 0))
       }));
     }
-    return [{ gasId: r.gasId, fullQty: Math.abs(Number(r.quantity || 0)), emptyReturn: Math.abs(Number(r.emptyReturn || 0)) }];
+    return [{
+      gasId: r.gasId,
+      fullQty: Math.abs(Number(r.quantity || 0)),
+      emptyReturn: Math.abs(Number(r.emptyReturn || 0)),
+      voucherMode: r.voucherNo ? 'new' : 'none',
+      voucherQty: Math.abs(Number(r.quantity || 0)),
+      voucherNo: r.voucherNo || '',
+      oldOffset: 0
+    }];
   }
 
   const managerNameInput = document.getElementById('manager-name');
@@ -373,12 +385,15 @@
       <div class="zalo-bubble">
         <div class="zalo-bubble-head">
           <span class="zalo-bot-name">🤖 ${DDCStore.escapeHTML((state.zaloConfig && state.zaloConfig.botName) || 'DDC Gas Bot')}</span>
-          ${statusMap[log.status] || ''}
+          ${log.manualSent ? '<span class="badge badge-approved">Đã gửi thủ công</span>' : (statusMap[log.status] || '')}
         </div>
         <pre class="zalo-bubble-body">${DDCStore.escapeHTML(log.message)}</pre>
-        <div class="zalo-bubble-foot">
+        <div class="zalo-bubble-foot" style="flex-wrap:wrap;align-items:center;">
           <span>${DDCStore.escapeHTML(log.timeLabel || '')}</span>
-          <span>${DDCStore.escapeHTML(log.detail || '')}</span>
+          <div class="flex gap-2">
+            <button type="button" class="btn btn-outline btn-sm btn-copy-zalo-log" data-zlog-id="${DDCStore.escapeHTML(log.id)}" style="padding:2px 8px;font-size:11.5px;">Sao chép</button>
+            ${!log.manualSent && log.status !== 'sent' ? `<button type="button" class="btn btn-outline btn-sm btn-mark-zalo-sent" data-zlog-id="${DDCStore.escapeHTML(log.id)}" style="padding:2px 8px;font-size:11.5px;">Đánh dấu đã gửi</button>` : ''}
+          </div>
         </div>
       </div>
     `;
@@ -594,6 +609,32 @@
         '<div class="empty-state" style="padding:20px 10px;"><strong>Chưa có thông báo Zalo</strong>Khi bạn bấm <em>Duyệt (Cấp)</em>, tin nhắn Bot Zalo gửi lên Group sẽ hiện ngay tại đây.</div>';
     } else {
       feed.innerHTML = logs.slice(0, 15).map(renderZaloBubbleHTML).join('');
+      feed.querySelectorAll('.btn-copy-zalo-log').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const item = (state.zaloLogs || []).find((x) => x.id === b.dataset.zlogId);
+          if (!item) return;
+          try {
+            await navigator.clipboard.writeText(item.message);
+            DDCStore.showToast('Đã sao chép tin nhắn Zalo dự phòng!', 'success');
+          } catch (_) {
+            DDCStore.showToast('Không thể sao chép tự động.', 'warn');
+          }
+        });
+      });
+      feed.querySelectorAll('.btn-mark-zalo-sent').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const latest = await DDCStore.loadDB();
+          state = latest.state;
+          const item = (state.zaloLogs || []).find((x) => x.id === b.dataset.zlogId);
+          if (!item) return;
+          item.manualSent = true;
+          item.status = 'sent';
+          item.detail = `Đã đánh dấu gửi thủ công bởi ${getManagerName()}`;
+          await DDCStore.saveDB(state, 'zalo_manual_mark');
+          DDCStore.showToast('Đã đánh dấu gửi Zalo thủ công!', 'zalo');
+          renderAll();
+        });
+      });
     }
   }
 
@@ -668,13 +709,19 @@
     const wrap = document.getElementById('edit-prod-items');
     if (!wrap) return;
     const gases = state.gases || [];
+    const currentUnit = (document.getElementById('edit-dept') && document.getElementById('edit-dept').value) || '';
     wrap.innerHTML = editingProdItems
       .map((it, idx) => {
         const opts = gases
           .map((g) => `<option value="${DDCStore.escapeHTML(g.id)}" ${g.id === it.gasId ? 'selected' : ''}>${DDCStore.escapeHTML(g.name)}</option>`)
           .join('');
+        const oldDebtTotal = (state.transactions || [])
+          .filter((t) => t.unit === currentUnit && String(t.gasId) === String(it.gasId))
+          .reduce((s, t) => s + DDCStore.getTxDebt(t), 0);
+        const availV = DDCStore.getAvailableVouchers(state, it.gasId, currentUnit);
+        const vMode = it.voucherMode || 'none';
         return `
-          <div class="sup-edit-row" data-pidx="${idx}">
+          <div class="sup-edit-row" style="grid-template-columns:1.4fr 1fr 1fr;" data-pidx="${idx}">
             <div class="form-group">
               <label class="form-label">Loại khí #${idx + 1}</label>
               <select class="form-control edit-prod-gas">${opts}</select>
@@ -687,6 +734,25 @@
               <label class="form-label">Trả vỏ</label>
               <input type="number" min="0" max="500" value="${it.emptyReturn}" class="form-control tabular edit-prod-empty" />
             </div>
+            <div class="form-group">
+              <label class="form-label">Chứng từ</label>
+              <select class="form-control edit-prod-vmode">
+                <option value="none" ${vMode === 'none' ? 'selected' : ''}>Chưa có</option>
+                <option value="new" ${vMode === 'new' ? 'selected' : ''}>Phiếu mới</option>
+                ${availV.map((v) => `<option value="${DDCStore.escapeHTML(v.id)}" ${vMode === v.id ? 'selected' : ''}>${DDCStore.escapeHTML(v.id)} · còn ${DDCStore.getVoucherLeft(state, v, it.gasId)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Số phiếu / SL phiếu</label>
+              <div class="flex gap-2">
+                <input type="text" value="${DDCStore.escapeHTML(it.voucherNo || '')}" placeholder="YC-001" class="form-control edit-prod-vno" style="flex:1;" />
+                <input type="number" min="0" max="500" value="${it.voucherQty || 0}" placeholder="SL" class="form-control tabular edit-prod-vqty" style="width:72px;" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Bù nợ cũ ${oldDebtTotal > 0 ? `(tối đa ${oldDebtTotal})` : ''}</label>
+              <input type="number" min="0" max="${oldDebtTotal}" value="${it.oldOffset || 0}" class="form-control tabular edit-prod-old" ${oldDebtTotal === 0 ? 'disabled' : ''} />
+            </div>
           </div>
         `;
       })
@@ -695,12 +761,28 @@
       const idx = parseInt(rowEl.dataset.pidx, 10);
       rowEl.querySelector('.edit-prod-gas').addEventListener('change', (ev) => {
         editingProdItems[idx].gasId = ev.target.value;
+        renderEditProdItems();
       });
       rowEl.querySelector('.edit-prod-full').addEventListener('input', (ev) => {
         editingProdItems[idx].fullQty = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
       });
       rowEl.querySelector('.edit-prod-empty').addEventListener('input', (ev) => {
         editingProdItems[idx].emptyReturn = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
+      });
+      rowEl.querySelector('.edit-prod-vmode').addEventListener('change', (ev) => {
+        editingProdItems[idx].voucherMode = ev.target.value;
+        if (ev.target.value !== 'none' && ev.target.value !== 'new') {
+          editingProdItems[idx].voucherNo = ev.target.value;
+        }
+      });
+      rowEl.querySelector('.edit-prod-vno').addEventListener('input', (ev) => {
+        editingProdItems[idx].voucherNo = ev.target.value.trim().toUpperCase();
+      });
+      rowEl.querySelector('.edit-prod-vqty').addEventListener('input', (ev) => {
+        editingProdItems[idx].voucherQty = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
+      });
+      rowEl.querySelector('.edit-prod-old').addEventListener('input', (ev) => {
+        editingProdItems[idx].oldOffset = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
       });
     });
   }
@@ -852,7 +934,11 @@
           .map((x) => ({
             gasId: x.gasId,
             fullQty: Math.min(500, Math.max(0, parseInt(x.fullQty, 10) || 0)),
-            emptyReturn: Math.min(500, Math.max(0, parseInt(x.emptyReturn, 10) || 0))
+            emptyReturn: Math.min(500, Math.max(0, parseInt(x.emptyReturn, 10) || 0)),
+            voucherMode: x.voucherMode || 'none',
+            voucherQty: Math.min(500, Math.max(0, parseInt(x.voucherQty, 10) || 0)),
+            voucherNo: (x.voucherNo || '').trim().toUpperCase(),
+            oldOffset: Math.min(500, Math.max(0, parseInt(x.oldOffset, 10) || 0))
           }))
           .filter((x) => x.gasId && (x.fullQty > 0 || x.emptyReturn > 0));
         const totalFull = cleanedProd.reduce((s, x) => s + x.fullQty, 0);
@@ -1054,10 +1140,73 @@
         const createdIds = [];
         const zaloProdItems = [];
         const reqWorkerPhotos = Array.isArray(req.photos) ? [...req.photos] : [];
+        if (!Array.isArray(state.vouchers)) state.vouchers = [];
+
         prodItems.forEach((it, idx) => {
           const g = DDCStore.getGasById(state, it.gasId);
           const txId = DDCStore.nextId('KHI', state.transactions || []);
           const isReturnOnly = it.fullQty === 0;
+          const vMode = isReturnOnly ? 'none' : (it.voucherMode || (req.voucherNo ? 'new' : 'none'));
+          const vNo = (it.voucherNo || req.voucherNo || '').trim().toUpperCase();
+          const allocations = [];
+          let txVoucherStatus = isReturnOnly ? 'completed' : 'pending';
+          let issueVNo = isReturnOnly ? 'TRA-VO' : '';
+
+          if (!isReturnOnly && vMode === 'new' && vNo) {
+            const vQty = Math.max(it.fullQty, parseInt(it.voucherQty, 10) || it.fullQty);
+            let oldOffset = Math.max(0, parseInt(it.oldOffset, 10) || 0);
+
+            // Tạo hoặc ghép chung số phiếu vào Sổ phiếu yêu cầu (Hỗ trợ Scenario #4 Chung một phiếu & #5 Phiếu cấp trước)
+            let vDoc = state.vouchers.find((v) => v.id === vNo);
+            if (!vDoc) {
+              vDoc = { id: vNo, date: today, unit: req.department, lines: {}, handedOverAt: null, handedOverBy: null };
+              state.vouchers.unshift(vDoc);
+            }
+            vDoc.lines[it.gasId] = Math.max(Number(vDoc.lines[it.gasId] || 0), vQty);
+
+            // Scenario #6: Bù cho nợ phiếu lần trước của cùng đơn vị + loại khí (không trừ tồn thêm!)
+            if (oldOffset > 0) {
+              const oldDebtTxs = (state.transactions || [])
+                .filter((t) => t.unit === req.department && String(t.gasId) === String(it.gasId) && DDCStore.getTxDebt(t) > 0)
+                .reverse();
+              for (const ot of oldDebtTxs) {
+                if (oldOffset <= 0) break;
+                const d = DDCStore.getTxDebt(ot);
+                const part = Math.min(oldOffset, d);
+                if (part > 0) {
+                  if (!Array.isArray(ot.allocations)) ot.allocations = [];
+                  ot.allocations.push({ voucherId: vNo, qty: part });
+                  ot.issueVoucherNo = ot.allocations.map((a) => `${a.voucherId}×${a.qty}`).join(', ');
+                  if (DDCStore.getTxDebt(ot) === 0) {
+                    ot.voucherStatus = 'completed';
+                    ot.voucherDate = today;
+                  }
+                  oldOffset -= part;
+                }
+              }
+            }
+
+            const leftOnDoc = DDCStore.getVoucherLeft(state, vDoc, it.gasId);
+            const take = Math.min(it.fullQty, leftOnDoc);
+            if (take > 0) {
+              allocations.push({ voucherId: vNo, qty: take });
+              issueVNo = `${vNo}×${take}`;
+              if (take >= it.fullQty) txVoucherStatus = 'completed';
+            }
+          } else if (!isReturnOnly && vMode !== 'none' && vMode !== 'new') {
+            // Scenario #5 & #8: Dùng phiếu có sẵn (cấp tiếp / lấy vượt phần còn lại thì phần dư tự ghi nợ!)
+            const vDoc = state.vouchers.find((v) => v.id === vMode);
+            if (vDoc) {
+              const leftOnDoc = DDCStore.getVoucherLeft(state, vDoc, it.gasId);
+              const take = Math.min(it.fullQty, leftOnDoc);
+              if (take > 0) {
+                allocations.push({ voucherId: vDoc.id, qty: take });
+                issueVNo = `${vDoc.id}×${take}`;
+                if (take >= it.fullQty) txVoucherStatus = 'completed';
+              }
+            }
+          }
+
           const newTx = {
             id: txId,
             type: 'issue',
@@ -1069,10 +1218,11 @@
             gasId: it.gasId,
             fullDelta: -it.fullQty,
             emptyDelta: it.emptyReturn,
-            voucherStatus: isReturnOnly ? 'completed' : 'pending',
-            requestVoucherNo: req.voucherNo || req.id,
-            issueVoucherNo: isReturnOnly ? 'TRA-VO' : '',
-            voucherDate: isReturnOnly ? today : '',
+            voucherStatus: txVoucherStatus,
+            allocations,
+            requestVoucherNo: vNo || req.id,
+            issueVoucherNo: issueVNo,
+            voucherDate: txVoucherStatus === 'completed' ? today : '',
             workerPhotos: idx === 0 ? reqWorkerPhotos : [],
             photos: idx === 0 ? reqWorkerPhotos : [],
             photosSavedAt: idx === 0 && reqWorkerPhotos.length ? (req.photosSavedAt || new Date().toISOString()) : null,
@@ -1272,7 +1422,7 @@
       .join('');
   }
 
-  /* ================= VOUCHERS TAB ================= */
+  /* ================= VOUCHERS TAB (PARTIAL ALLOCATION + VOUCHER LEDGER) ================= */
   function renderVouchers() {
     const pendingIds = new Set(
       (state.transactions || []).filter((t) => t.voucherStatus === 'pending').map((t) => t.id)
@@ -1290,6 +1440,10 @@
         .map((tx) => {
           const gas = DDCStore.getGasById(state, tx.gasId);
           const checked = selectedVoucherIds.has(tx.id) ? 'checked' : '';
+          const debtQty = DDCStore.getTxDebt(tx);
+          const allocs = Array.isArray(tx.allocations) && tx.allocations.length
+            ? tx.allocations.map((a) => `${DDCStore.escapeHTML(a.voucherId)}×${a.qty}`).join(', ')
+            : '';
           return `
             <div class="req-card" style="padding:12px 14px;">
               <div class="flex items-center justify-between gap-2">
@@ -1303,7 +1457,8 @@
                 Người nhận: <strong>${DDCStore.escapeHTML(tx.personName || '—')}</strong> ·
                 ${DDCStore.escapeHTML(gas.name)} ·
                 Chai đầy: <strong>${tx.fullDelta}</strong> · Vỏ: <strong>${tx.emptyDelta}</strong>
-                ${tx.issueVoucherNo ? ` · Phiếu kho: <strong>${DDCStore.escapeHTML(tx.issueVoucherNo)}</strong>` : ''}
+                ${voucherFilter === 'pending' && debtQty > 0 ? ` · <strong style="color:var(--warn);">Còn thiếu phiếu: ${debtQty}</strong>` : ''}
+                ${allocs ? ` · Đã ghép: <strong>${allocs}</strong>` : (tx.issueVoucherNo ? ` · Phiếu kho: <strong>${DDCStore.escapeHTML(tx.issueVoucherNo)}</strong>` : '')}
               </div>
             </div>
           `;
@@ -1314,19 +1469,124 @@
         cb.addEventListener('change', () => {
           if (cb.checked) selectedVoucherIds.add(cb.value);
           else selectedVoucherIds.delete(cb.value);
-          updateVoucherSelectionSummary();
+          updateVoucherSelectionSummary(true);
         });
       });
     }
-    updateVoucherSelectionSummary();
+    updateVoucherSelectionSummary(false);
+    renderVoucherLedger();
   }
 
-  function updateVoucherSelectionSummary() {
+  function updateVoucherSelectionSummary(autoFillQty = false) {
     const el = document.getElementById('voucher-selected-summary');
-    const n = selectedVoucherIds.size;
-    el.textContent = n > 0 ? `Đã chọn ${n} giao dịch` : 'Chưa chọn giao dịch nào';
-    el.className = n > 0 ? 'badge badge-approved' : 'badge badge-neutral';
+    const qtyInput = document.getElementById('v-qty');
+    const previewEl = document.getElementById('v-match-preview');
+    const saveBtn = document.getElementById('btn-save-voucher');
+    const matched = (state.transactions || []).filter((t) => selectedVoucherIds.has(t.id) && t.voucherStatus === 'pending');
+    const totalDebt = matched.reduce((s, t) => s + (DDCStore.getTxDebt(t) || Math.abs(Number(t.fullDelta || 0))), 0);
+
+    el.textContent = matched.length > 0 ? `Đã chọn ${matched.length} lượt · Tổng thiếu: ${totalDebt}` : 'Chưa chọn giao dịch nào';
+    el.className = matched.length > 0 ? 'badge badge-approved' : 'badge badge-neutral';
+
+    if (qtyInput && autoFillQty) {
+      qtyInput.value = totalDebt > 0 ? totalDebt : '';
+    }
+    const typedQty = qtyInput ? parseInt(qtyInput.value, 10) : totalDebt;
+    if (previewEl) {
+      if (!matched.length) {
+        previewEl.innerHTML = '';
+      } else if (typedQty > 0 && typedQty < totalDebt) {
+        previewEl.innerHTML = `<div class="badge badge-pending">Lưu phiếu một phần: ghép ${typedQty}/${totalDebt} (còn thiếu ${totalDebt - typedQty})</div>`;
+      } else if (typedQty > totalDebt) {
+        previewEl.innerHTML = `<div class="badge badge-rejected">Số lượng phiếu (${typedQty}) vượt quá tổng thiếu (${totalDebt})</div>`;
+      } else {
+        previewEl.innerHTML = `<div class="badge badge-approved">Đủ phiếu cho toàn bộ ${matched.length} lượt đã chọn</div>`;
+      }
+    }
+    if (saveBtn) {
+      saveBtn.textContent = matched.length && typedQty > 0 && typedQty < totalDebt
+        ? 'Lưu phiếu một phần'
+        : 'Hoàn tất chứng từ đã chọn';
+    }
   }
+
+  function renderVoucherLedger() {
+    const vouchers = state.vouchers || [];
+    const countEl = document.getElementById('voucher-ledger-count');
+    const bodyEl = document.getElementById('voucher-ledger-body');
+    if (countEl) countEl.textContent = `${vouchers.length} phiếu`;
+    if (!bodyEl) return;
+    if (!vouchers.length) {
+      bodyEl.innerHTML = '<div class="empty-state"><strong>Chưa có phiếu yêu cầu trong sổ</strong>Khi duyệt phiếu mới hoặc ghép nợ phiếu, sổ phiếu sẽ tự động theo dõi tiến độ tại đây.</div>';
+      return;
+    }
+
+    bodyEl.innerHTML = vouchers
+      .map((v) => {
+        const hasRem = DDCStore.voucherHasRemaining(state, v);
+        const statusBadge = v.handedOverAt
+          ? `<span class="badge badge-approved">✓ Đã bàn giao (${DDCStore.escapeHTML(v.handedOverAt)})</span>`
+          : hasRem
+          ? '<span class="badge badge-pending">Chưa cấp hết</span>'
+          : '<span class="badge badge-zalo">Chờ bàn giao nhập liệu</span>';
+
+        const linesHtml = Object.entries(v.lines || {})
+          .map(([gId, cap]) => {
+            const g = DDCStore.getGasById(state, gId);
+            const usedQty = DDCStore.getVoucherUsed(state, v.id, gId);
+            const leftQty = Math.max(0, Number(cap || 0) - usedQty);
+            const pct = cap > 0 ? Math.min(100, Math.round((usedQty * 100) / cap)) : 100;
+            return `
+              <div class="mb-2">
+                <div class="flex justify-between text-sm tabular">
+                  <strong>${DDCStore.escapeHTML(g.name)}</strong>
+                  <span>Trên phiếu: <strong>${cap}</strong> · Đã lấy: <strong>${usedQty}</strong> · Còn: <strong style="color:${leftQty > 0 ? 'var(--warn)' : 'var(--ok)'};">${leftQty}</strong></span>
+                </div>
+                <div style="height:6px;background:#e2e8f0;border-radius:6px;overflow:hidden;margin-top:4px;">
+                  <div style="height:100%;width:${pct}%;background:${leftQty > 0 ? 'var(--ddc-zalo)' : 'var(--ok)'};"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <div class="req-card" style="padding:14px 16px;">
+            <div class="flex items-center justify-between gap-2 mb-2" style="flex-wrap:wrap;">
+              <div>
+                <strong>${DDCStore.escapeHTML(v.id)}</strong>
+                <span class="text-sm text-muted"> · ${DDCStore.escapeHTML(v.unit || '')} · ${DDCStore.escapeHTML(DDCStore.formatDateVN(v.date))}</span>
+              </div>
+              ${statusBadge}
+            </div>
+            ${linesHtml}
+            ${!hasRem && !v.handedOverAt ? `<div class="mt-2"><button type="button" class="btn btn-primary btn-sm btn-handover-voucher" data-vid="${DDCStore.escapeHTML(v.id)}">✓ Xác nhận bàn giao nhập liệu</button></div>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    bodyEl.querySelectorAll('.btn-handover-voucher').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const latest = await DDCStore.loadDB();
+        state = latest.state;
+        const vDoc = (state.vouchers || []).find((x) => x.id === b.dataset.vid);
+        if (!vDoc || vDoc.handedOverAt) return;
+        vDoc.handedOverAt = `${DDCStore.nowTimeHM()} ${DDCStore.formatDateVN(DDCStore.todayISO())}`;
+        vDoc.handedOverBy = getManagerName();
+        const saveRes = await DDCStore.saveDB(state, 'voucher_handover');
+        if (!saveRes.ok) {
+          notifySaveFailure(saveRes, `bàn giao ${vDoc.id}`);
+          return;
+        }
+        DDCStore.showToast(`Đã xác nhận bàn giao nhập liệu phiếu ${vDoc.id}!`, 'success');
+        renderAll();
+      });
+    });
+  }
+
+  const vQtyEl = document.getElementById('v-qty');
+  if (vQtyEl) vQtyEl.addEventListener('input', () => updateVoucherSelectionSummary(false));
 
   /* ================= REPORTS & CONFIG TAB ================= */
   function renderReportsAndConfig() {
@@ -2253,24 +2513,26 @@
       DDCStore.showToast('Vui lòng tích chọn ít nhất 1 giao dịch cần ghép phiếu.', 'warn');
       return;
     }
-    const reqNo = document.getElementById('v-req-no').value.trim();
-    const issueNo = document.getElementById('v-issue-no').value.trim();
+    const reqNo = document.getElementById('v-req-no').value.trim().toUpperCase();
+    const issueNo = document.getElementById('v-issue-no').value.trim().toUpperCase();
     const vDate = document.getElementById('v-date').value;
+    const vQtyInput = document.getElementById('v-qty');
+    const requestedQty = vQtyInput && vQtyInput.value ? parseInt(vQtyInput.value, 10) : 0;
 
     if (!issueNo) {
-      DDCStore.showToast('Vui lòng nhập Số phiếu xuất / nhập kho hợp lệ.', 'error');
+      DDCStore.showToast('Vui lòng nhập Số phiếu yêu cầu / phiếu kho hợp lệ.', 'error');
       return;
     }
     if (!vDate) {
-      DDCStore.showToast('Vui lòng chọn Ngày phiếu kho.', 'error');
+      DDCStore.showToast('Vui lòng chọn Ngày phiếu.', 'error');
       return;
     }
 
     const latest = await DDCStore.loadDB();
     state = latest.state;
-    const matchedTxs = (state.transactions || []).filter(
-      (tx) => selectedVoucherIds.has(tx.id) && tx.voucherStatus === 'pending'
-    );
+    const matchedTxs = (state.transactions || [])
+      .filter((tx) => selectedVoucherIds.has(tx.id) && tx.voucherStatus === 'pending')
+      .reverse(); // Phân bổ từ lượt sớm nhất trước (giống v4!)
     if (!matchedTxs.length) {
       selectedVoucherIds.clear();
       DDCStore.showToast('Các giao dịch đã chọn không còn ở trạng thái nợ phiếu.', 'warn');
@@ -2287,31 +2549,55 @@
       return;
     }
 
-    const uniqueUnits = new Set(matchedTxs.map((tx) => tx.unit));
-    if (uniqueUnits.size > 1) {
-      const unitList = Array.from(uniqueUnits).join(', ');
-      const ok = window.confirm(
-        `Các giao dịch đã chọn thuộc nhiều đơn vị khác nhau (${unitList}).\nBạn có chắc chắn muốn ghép chung vào số phiếu "${issueNo}"?`
-      );
-      if (!ok) return;
+    const totalDebt = matchedTxs.reduce((s, t) => s + (DDCStore.getTxDebt(t) || Math.abs(Number(t.fullDelta || 0))), 0);
+    let remainingToAllocate = requestedQty > 0 ? requestedQty : totalDebt;
+    if (remainingToAllocate > totalDebt) {
+      DDCStore.showToast(`Số lượng trên phiếu (${remainingToAllocate}) vượt quá tổng thiếu (${totalDebt}).`, 'error');
+      return;
     }
 
-    for (const tx of matchedTxs) {
-      tx.voucherStatus = 'completed';
-      if (reqNo) tx.requestVoucherNo = reqNo;
-      tx.issueVoucherNo = issueNo;
-      tx.voucherDate = vDate;
+    if (!Array.isArray(state.vouchers)) state.vouchers = [];
+    let vDoc = state.vouchers.find((v) => v.id === issueNo);
+    if (!vDoc) {
+      vDoc = { id: issueNo, date: vDate, unit: matchedTxs[0].unit, lines: {}, handedOverAt: null, handedOverBy: null };
+      state.vouchers.unshift(vDoc);
     }
+
+    let allocatedSum = 0;
+    for (const tx of matchedTxs) {
+      if (remainingToAllocate <= 0) break;
+      const d = DDCStore.getTxDebt(tx) || Math.abs(Number(tx.fullDelta || 0));
+      const part = Math.min(remainingToAllocate, d);
+      if (part <= 0) continue;
+      if (!Array.isArray(tx.allocations)) tx.allocations = [];
+      tx.allocations.push({ voucherId: issueNo, qty: part });
+      vDoc.lines[tx.gasId] = Number(vDoc.lines[tx.gasId] || 0) + part;
+      if (reqNo) tx.requestVoucherNo = reqNo;
+      tx.issueVoucherNo = tx.allocations.map((a) => `${a.voucherId}×${a.qty}`).join(', ');
+      if (DDCStore.getTxDebt(tx) === 0) {
+        tx.voucherStatus = 'completed';
+        tx.voucherDate = vDate;
+      }
+      remainingToAllocate -= part;
+      allocatedSum += part;
+    }
+
     const saveRes = await DDCStore.saveDB(state, 'complete_vouchers');
     if (!saveRes.ok) {
-      notifySaveFailure(saveRes, 'hoàn tất chứng từ');
+      notifySaveFailure(saveRes, 'ghép chứng từ');
       renderAll();
       return;
     }
     selectedVoucherIds.clear();
     document.getElementById('v-req-no').value = '';
     document.getElementById('v-issue-no').value = '';
-    DDCStore.showToast('Đã hoàn tất chứng từ cho các giao dịch đã chọn!', 'success');
+    if (vQtyInput) vQtyInput.value = '';
+    DDCStore.showToast(
+      allocatedSum < totalDebt
+        ? `Đã lưu phiếu một phần ${issueNo} (${allocatedSum}/${totalDebt} — còn thiếu ${totalDebt - allocatedSum})!`
+        : `Đã hoàn tất phiếu ${issueNo} (${allocatedSum} chai/bình) — tồn kho giữ nguyên!`,
+      'success'
+    );
     renderAll();
   });
 

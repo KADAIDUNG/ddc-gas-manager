@@ -572,16 +572,33 @@
               <input id="v-req-no" type="text" class="form-control" placeholder="VD: PYC-2026-105" />
             </div>
             <div class="form-group mb-3">
-              <label class="form-label" for="v-issue-no">Số phiếu xuất / nhập kho *</label>
-              <input id="v-issue-no" type="text" class="form-control" placeholder="VD: PXK-2026-105" required />
+              <label class="form-label" for="v-issue-no">Số phiếu yêu cầu / phiếu kho *</label>
+              <input id="v-issue-no" type="text" class="form-control" placeholder="VD: YC-125 hoặc PXK-2026-105" required />
             </div>
             <div class="form-group mb-3">
-              <label class="form-label" for="v-date">Ngày phiếu kho *</label>
+              <label class="form-label" for="v-qty">Số lượng trên phiếu (sửa nhỏ hơn để lưu một phần)</label>
+              <input id="v-qty" type="number" min="1" class="form-control tabular" placeholder="Tự cộng theo lượt đã chọn" />
+            </div>
+            <div class="form-group mb-3">
+              <label class="form-label" for="v-date">Ngày phiếu *</label>
               <input id="v-date" type="date" class="form-control" required />
             </div>
-            <button type="submit" class="btn btn-success btn-block">Hoàn tất chứng từ đã chọn</button>
+            <div id="v-match-preview" class="text-sm mb-3"></div>
+            <button type="submit" id="btn-save-voucher" class="btn btn-success btn-block">Hoàn tất chứng từ đã chọn</button>
           </form>
         </aside>
+      </div>
+
+      <!-- Sổ phiếu yêu cầu (Danh sách phiếu & Bàn giao nhập liệu - v4) -->
+      <div class="card mt-4" id="voucher-ledger-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">📚 Sổ phiếu yêu cầu (Theo dõi tiến độ cấp &amp; Bàn giao nhập liệu)</h2>
+            <p class="card-sub">Theo dõi phiếu dùng nhiều ngày (cấp trước), phiếu chung nhiều loại khí và xác nhận bàn giao khi đã cấp đủ.</p>
+          </div>
+          <span id="voucher-ledger-count" class="badge badge-neutral">0 phiếu</span>
+        </div>
+        <div id="voucher-ledger-body"></div>
       </div>
     </section>
 

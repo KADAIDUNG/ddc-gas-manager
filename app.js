@@ -280,6 +280,31 @@
     }
 
     const grid = document.getElementById('overview-stock-grid');
+    // Cảnh báo tồn kho cuối ngày (chỉ hiển thị nội bộ trên Web quản lý — KHÔNG gửi Nhóm Zalo)
+    const lowStockList = (state.gases || [])
+      .map((g) => {
+        const s = DDCStore.computeStockOnDate(state, g.id, activeDate);
+        const minThr = Number.isFinite(Number(g.minStock)) ? Number(g.minStock) : 10;
+        return { gas: g, stock: s, minThr };
+      })
+      .filter((x) => x.stock.closingFull <= x.minThr);
+    const lowStockAlertEl = document.getElementById('overview-low-stock-alert');
+    if (lowStockAlertEl) {
+      if (lowStockList.length > 0) {
+        lowStockAlertEl.innerHTML = `
+          <div class="alert-pending-bar" style="background:#fef2f2;border-color:#ef4444;color:#991b1b;">
+            <div>
+              <strong>⚠️ Cảnh báo tồn kho cuối ngày (${lowStockList.length} loại khí sắp hết — chỉ hiện nội bộ):</strong>
+              <div class="text-sm">${lowStockList
+                .map((x) => `<strong>${DDCStore.escapeHTML(x.gas.shortName || x.gas.name)}</strong>: còn ${x.stock.closingFull} ${DDCStore.escapeHTML(x.gas.unit || 'chai')} (ngưỡng ≤ ${x.minThr})`)
+                .join(' · ')}</div>
+            </div>
+          </div>
+        `;
+      } else {
+        lowStockAlertEl.innerHTML = '';
+      }
+    }
     grid.innerHTML = (state.gases || [])
       .map((g) => {
         const s = DDCStore.computeStockOnDate(state, g.id, activeDate);
@@ -429,7 +454,7 @@
           const voucherBadge =
             !isSup && r.exchangeType !== 'return_only'
               ? r.voucherNo
-                ? `<span class="badge badge-approved">Phiếu YC: ${DDCStore.escapeHTML(r.voucherNo)}</span>`
+                ? `<span class="badge badge-approved">${r.isPreCreatedVoucher ? 'Phiếu lập trước: ' : 'Phiếu YC: '}${DDCStore.escapeHTML(r.voucherNo)}</span>`
                 : '<span class="badge badge-pending">Chưa có số phiếu YC</span>'
               : '';
 
@@ -1068,6 +1093,7 @@
           exchangeLabel: req.exchangeLabel || '',
           hasVoucher: req.hasVoucher,
           voucherNo: req.voucherNo || '',
+          isPreCreatedVoucher: Boolean(req.isPreCreatedVoucher),
           photoCount: Array.isArray(req.photos) ? req.photos.length : 0,
           txId: txIdSummary,
           requestId: req.id,
@@ -1326,6 +1352,53 @@
 
     // Zalo Config form (preserve unsaved edits across 4s auto-refresh)
     populateZaloConfigForm(false);
+
+    // 1. Tổng hợp thiếu phiếu cuối ngày (Web = Có · Nhóm Zalo = Có)
+    const missingSummary = computeMissingVoucherSummary(activeDate);
+    const missingBody = document.getElementById('missing-voucher-summary-body');
+    if (missingBody) {
+      if (!missingSummary.groups.length) {
+        missingBody.innerHTML = '<div class="badge badge-approved">✅ Không còn giao dịch nào thiếu phiếu!</div>';
+      } else {
+        missingBody.innerHTML = `
+          <div class="text-sm mb-2">Tổng cộng: <strong style="color:var(--warn);">${missingSummary.totalCount} lượt</strong> chưa đủ phiếu xuất/nhập kho:</div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${missingSummary.groups
+              .map(
+                (g) =>
+                  `<div class="text-sm tabular" style="padding:7px 10px;background:var(--bg-subtle);border-radius:8px;border:1px solid var(--border);">
+                    <strong>${DDCStore.escapeHTML(g.unit)}</strong> — ${DDCStore.escapeHTML(g.gasName)}:
+                    <strong>${g.count} lượt</strong> (${g.totalQty} ${DDCStore.escapeHTML(g.unitLabel || 'chai')})
+                  </div>`
+              )
+              .join('')}
+          </div>
+        `;
+      }
+    }
+
+    // 2. Cảnh báo tồn kho cuối ngày (Web = Có · Nhóm Zalo = Không)
+    const eodLowBody = document.getElementById('eod-low-stock-body');
+    if (eodLowBody) {
+      const alerts = (state.gases || []).map((g) => {
+        const s = DDCStore.computeStockOnDate(state, g.id, activeDate);
+        const minThr = Number.isFinite(Number(g.minStock)) ? Number(g.minStock) : 10;
+        return { gas: g, stock: s, minThr, isLow: s.closingFull <= minThr };
+      });
+      const lowOnes = alerts.filter((a) => a.isLow);
+      if (!lowOnes.length) {
+        eodLowBody.innerHTML = '<div class="badge badge-approved">✅ Tất cả loại khí đều trên ngưỡng an toàn cuối ngày.</div>';
+      } else {
+        eodLowBody.innerHTML = lowOnes
+          .map(
+            (a) => `
+            <div class="text-sm tabular" style="padding:8px 10px;margin-bottom:6px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;color:#991b1b;">
+              ⚠️ <strong>${DDCStore.escapeHTML(a.gas.name)}</strong>: Tồn cuối ngày còn <strong>${a.stock.closingFull} ${DDCStore.escapeHTML(a.gas.unit || 'chai')}</strong> (ngưỡng cảnh báo ≤ ${a.minThr}). Cần đặt bổ sung từ NCC.
+            </div>`
+          )
+          .join('');
+      }
+    }
 
     // Chi tiết nhập - xuất trong ngày
     const dailyTxs = (state.transactions || []).filter((tx) => tx.date === activeDate);
@@ -1615,6 +1688,75 @@
       renderVouchers();
     });
   });
+
+  function computeMissingVoucherSummary(dateISO) {
+    const pendingTxs = (state.transactions || []).filter(
+      (tx) => tx && tx.voucherStatus === 'pending' && tx.type !== 'internal_extra' && (!dateISO || tx.date <= dateISO)
+    );
+    const map = new Map();
+    for (const tx of pendingTxs) {
+      const g = DDCStore.getGasById(state, tx.gasId);
+      const key = `${tx.unit}::${tx.gasId}`;
+      const qty = Math.abs(Number(tx.fullDelta || 0));
+      if (!map.has(key)) {
+        map.set(key, {
+          unit: tx.unit || '—',
+          gasName: g.shortName || g.name,
+          unitLabel: g.unit || 'chai',
+          count: 0,
+          totalQty: 0
+        });
+      }
+      const row = map.get(key);
+      row.count += 1;
+      row.totalQty += qty;
+    }
+    return {
+      totalCount: pendingTxs.length,
+      groups: Array.from(map.values())
+    };
+  }
+
+  const btnSendMissingZalo = document.getElementById('btn-send-zalo-missing-vouchers');
+  if (btnSendMissingZalo) {
+    btnSendMissingZalo.addEventListener('click', async () => {
+      btnSendMissingZalo.disabled = true;
+      try {
+        const latest = await DDCStore.loadDB();
+        state = latest.state;
+        const summary = computeMissingVoucherSummary(activeDate);
+        const log = await DDCStore.dispatchZaloNotification(state, {
+          requestType: 'missing_voucher_summary',
+          missingVoucherSummary: summary,
+          timeStr: DDCStore.nowTimeHM(),
+          dateStr: DDCStore.formatDateVN(activeDate)
+        });
+        await DDCStore.saveDB(state, 'zalo_missing_summary');
+        if (log.status === 'error') {
+          DDCStore.showToast(`Gửi tổng hợp thiếu phiếu Zalo lỗi: ${log.detail}`, 'error');
+        } else {
+          DDCStore.showToast(`Đã gửi Tổng hợp thiếu phiếu cuối ngày (${summary.totalCount} lượt) lên Nhóm Zalo!`, 'zalo');
+        }
+        renderAll();
+      } finally {
+        btnSendMissingZalo.disabled = false;
+      }
+    });
+  }
+
+  const txInternalExtraCb = document.getElementById('tx-internal-extra');
+  if (txInternalExtraCb) {
+    txInternalExtraCb.addEventListener('change', () => {
+      const zaloCb = document.getElementById('tx-notify-zalo');
+      if (txInternalExtraCb.checked) {
+        zaloCb.checked = false;
+        zaloCb.disabled = true;
+      } else {
+        zaloCb.disabled = false;
+        zaloCb.checked = true;
+      }
+    });
+  }
 
   /* ================= DIRECT SUPPLIER (NCC) MULTI-GAS + 40 PHOTOS ================= */
   function compressSupImage(file) {
@@ -1909,7 +2051,8 @@
       return;
     }
 
-    // Chế độ xuất sản xuất trực tiếp
+    // Chế độ xuất sản xuất trực tiếp (hoặc Cấp phát sinh ngoài tổ — lưu nội bộ, KHÔNG gửi Zalo)
+    const isInternalExtra = Boolean(txInternalExtraCb && txInternalExtraCb.checked);
     const gasId = document.getElementById('tx-gas').value;
     const fullQty = Math.max(0, parseInt(document.getElementById('tx-full-qty').value, 10) || 0);
     const emptyQty = Math.max(0, parseInt(document.getElementById('tx-empty-qty').value, 10) || 0);
@@ -1944,10 +2087,11 @@
 
       const tx = {
         id: txId,
-        type: 'issue',
+        type: isInternalExtra ? 'internal_extra' : 'issue',
+        isInternalExtra,
         date: activeDate,
         time: nowTime,
-        unit,
+        unit: isInternalExtra ? `${unit} (Ngoài tổ)` : unit,
         personName,
         phone: '',
         gasId,
@@ -1962,7 +2106,8 @@
       };
       state.transactions = [tx, ...(state.transactions || [])];
 
-      if (fullQty > 0 && notifyZalo) {
+      // Cấp phát sinh ngoài tổ: TUYỆT ĐỐI KHÔNG gửi Nhóm Zalo (chỉ lưu nội bộ)
+      if (!isInternalExtra && fullQty > 0 && notifyZalo) {
         await DDCStore.dispatchZaloNotification(state, {
           requesterName: personName,
           department: unit,
@@ -1987,7 +2132,18 @@
       document.getElementById('tx-note').value = '';
       document.getElementById('tx-full-qty').value = 1;
       document.getElementById('tx-empty-qty').value = 0;
-      DDCStore.showToast(`Đã lưu giao nhận ${txId}.`, 'success');
+      if (txInternalExtraCb) {
+        txInternalExtraCb.checked = false;
+        const zaloCb = document.getElementById('tx-notify-zalo');
+        zaloCb.disabled = false;
+        zaloCb.checked = true;
+      }
+      DDCStore.showToast(
+        isInternalExtra
+          ? `Đã lưu nội bộ cấp phát sinh ngoài tổ ${txId} (không gửi Nhóm Zalo).`
+          : `Đã lưu giao nhận ${txId}.`,
+        'success'
+      );
       renderAll();
     } finally {
       isSubmittingTx = false;

@@ -343,6 +343,7 @@
     <!-- TAB 1: TỔNG QUAN -->
     <section id="panel-overview" class="tab-panel active">
       <div id="overview-pending-alert"></div>
+      <div id="overview-low-stock-alert"></div>
       <div id="overview-stock-grid" class="stock-grid"></div>
 
       <div class="split-2col mt-4">
@@ -488,6 +489,12 @@
               <label class="form-label" for="tx-note">Ghi chú</label>
               <input id="tx-note" type="text" class="form-control" placeholder="Ghi chú thêm nếu có..." />
             </div>
+            <div class="form-group full tx-issue-only">
+              <label class="flex items-center gap-2" style="cursor:pointer;font-size:13.5px;font-weight:600;color:var(--warn);">
+                <input type="checkbox" id="tx-internal-extra" />
+                Cấp phát sinh ngoài tổ (Lưu nội bộ trên Web quản lý — KHÔNG gửi Nhóm Zalo)
+              </label>
+            </div>
             <div class="form-group full" id="tx-zalo-opt-wrap">
               <label class="flex items-center gap-2" style="cursor:pointer;font-size:13.5px;font-weight:600;">
                 <input type="checkbox" id="tx-notify-zalo" checked />
@@ -607,6 +614,30 @@
             </thead>
             <tbody id="report-table-body"></tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- Tổng hợp thiếu phiếu cuối ngày (Gửi Nhóm Zalo = Có · Web = Có) & Cảnh báo tồn kho cuối ngày (Zalo = Không · Web = Có) -->
+      <div class="split-2col mb-4 no-print">
+        <div class="card" id="missing-voucher-eod-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">📋 Tổng hợp thiếu phiếu cuối ngày</h2>
+              <p class="card-sub">Hiển thị trên Web quản lý và có thể gửi tổng hợp lên Nhóm Zalo.</p>
+            </div>
+            <button type="button" id="btn-send-zalo-missing-vouchers" class="btn btn-zalo btn-sm">📢 Gửi Nhóm Zalo</button>
+          </div>
+          <div id="missing-voucher-summary-body"></div>
+        </div>
+
+        <div class="card" id="eod-low-stock-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" style="color:var(--danger);">⚠️ Cảnh báo tồn kho cuối ngày</h2>
+              <p class="card-sub">Chỉ hiển thị nội bộ trên Web quản lý (KHÔNG gửi Nhóm Zalo).</p>
+            </div>
+          </div>
+          <div id="eod-low-stock-body"></div>
         </div>
       </div>
 

@@ -300,6 +300,7 @@
         </div>
       </a>
       <div class="ddc-header-actions">
+        <button type="button" id="btn-enable-notify" class="btn btn-ghost-light btn-sm" title="Bật chuông & thông báo trên điện thoại khi có yêu cầu mới">🔔 Bật thông báo</button>
         <a href="https://kadaidung.github.io/ddc-gas-request/" target="_blank" class="btn btn-ghost-light btn-sm">Mở App Đề nghị ↗</a>
         <button type="button" id="btn-zalo-shortcut" class="btn btn-zalo btn-sm">
           Bot Zalo (<span id="header-zalo-mode">Mô phỏng</span>)
@@ -435,31 +436,67 @@
               <label class="form-label" for="tx-person">Họ và tên người giao / nhận *</label>
               <input id="tx-person" type="text" class="form-control" placeholder="VD: Nguyễn Văn A" required />
             </div>
-            <div class="form-group">
+
+            <!-- Chế độ Xuất sản xuất trực tiếp -->
+            <div class="form-group tx-issue-only">
               <label class="form-label" for="tx-gas">Loại khí *</label>
-              <select id="tx-gas" class="form-control" required></select>
+              <select id="tx-gas" class="form-control"></select>
             </div>
-            <div class="form-group">
+            <div class="form-group tx-issue-only">
               <label class="form-label" id="tx-full-label" for="tx-full-qty">Số lượng lấy mới (chai đầy) *</label>
-              <input id="tx-full-qty" type="number" min="0" value="1" class="form-control tabular" required />
+              <input id="tx-full-qty" type="number" min="0" value="1" class="form-control tabular" />
             </div>
-            <div class="form-group">
+            <div class="form-group tx-issue-only">
               <label class="form-label" id="tx-empty-label" for="tx-empty-qty">Số vỏ rỗng trả về kho</label>
               <input id="tx-empty-qty" type="number" min="0" value="0" class="form-control tabular" />
             </div>
-            <div class="form-group">
+
+            <!-- Chế độ Nhập khí từ NCC trực tiếp (không cần chờ duyệt, nhiều loại khí, số phiếu nhập kho, tối đa 40 ảnh) -->
+            <div class="form-group tx-supplier-only" style="display:none;">
+              <label class="form-label" for="tx-sup-voucher-no">Số phiếu nhập kho *</label>
+              <input id="tx-sup-voucher-no" type="text" class="form-control" placeholder="VD: PNK-2026-088" />
+            </div>
+            <div class="form-group tx-supplier-only" style="display:none;">
+              <label class="form-label" for="tx-sup-phone">Số điện thoại tài xế / NCC</label>
+              <input id="tx-sup-phone" type="tel" class="form-control tabular" placeholder="VD: 0909888777" />
+            </div>
+            <div class="form-group full tx-supplier-only" style="display:none;">
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <label class="form-label" style="margin:0;">Danh sách khí nhập từ NCC &amp; vỏ rỗng trả NCC *</label>
+                <button type="button" id="btn-add-tx-sup-row" class="btn btn-outline btn-sm">+ Thêm loại khí</button>
+              </div>
+              <div id="tx-sup-items-wrap"></div>
+            </div>
+            <div class="form-group full tx-supplier-only" style="display:none;">
+              <label class="form-label">Ảnh minh chứng nhập khí NCC (<span id="tx-sup-photo-count">0/40</span> ảnh · tự xóa sau 7 ngày)</label>
+              <div style="border:2px dashed var(--border-strong);border-radius:12px;padding:12px;background:var(--bg-subtle);text-align:center;">
+                <div class="flex items-center justify-center gap-2" style="flex-wrap:wrap;">
+                  <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+                    📷 Chụp ảnh Camera
+                    <input id="tx-sup-camera" type="file" accept="image/*" capture="environment" style="display:none;" />
+                  </label>
+                  <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+                    🖼️ Chọn nhiều ảnh (tối đa 40)
+                    <input id="tx-sup-gallery" type="file" accept="image/*" multiple style="display:none;" />
+                  </label>
+                </div>
+                <div id="tx-sup-photo-grid" class="mgr-photo-row" style="margin-bottom:0;"></div>
+              </div>
+            </div>
+
+            <div class="form-group full">
               <label class="form-label" for="tx-note">Ghi chú</label>
               <input id="tx-note" type="text" class="form-control" placeholder="Ghi chú thêm nếu có..." />
             </div>
             <div class="form-group full" id="tx-zalo-opt-wrap">
               <label class="flex items-center gap-2" style="cursor:pointer;font-size:13.5px;font-weight:600;">
                 <input type="checkbox" id="tx-notify-zalo" checked />
-                Tự động gửi thông báo Bot Zalo lên Group khi lưu cấp khí này
+                Tự động gửi thông báo Bot Zalo lên Group khi lưu giao nhận này
               </label>
             </div>
           </div>
           <div class="mt-3">
-            <button type="submit" class="btn btn-primary">Lưu giao nhận</button>
+            <button type="submit" id="btn-submit-tx" class="btn btn-primary">Lưu giao nhận</button>
           </div>
         </form>
       </div>
@@ -570,6 +607,61 @@
             </thead>
             <tbody id="report-table-body"></tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- Chi tiết nhập - xuất trong ngày -->
+      <div class="card mb-4">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Chi tiết nhập – xuất trong ngày</h2>
+            <p class="card-sub" id="daily-detail-sub">Liệt kê toàn bộ lượt nhập NCC, xuất sản xuất, trả vỏ và điều chỉnh trong ngày đang chọn.</p>
+          </div>
+          <span id="daily-detail-count" class="badge badge-neutral">0 lượt</span>
+        </div>
+        <div class="table-wrap">
+          <table class="ddc-table">
+            <thead>
+              <tr>
+                <th>Giờ / Mã</th>
+                <th>Loại</th>
+                <th>Đơn vị / Người</th>
+                <th>Loại khí</th>
+                <th>Chai đầy</th>
+                <th>Vỏ rỗng</th>
+                <th>Số phiếu / Ảnh</th>
+              </tr>
+            </thead>
+            <tbody id="daily-detail-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Chỉnh sửa tay cập nhật tồn cuối ngày (Kiểm đếm thực tế) -->
+      <div class="card mb-4 no-print" id="eod-adjust-section">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">📝 Kiểm đếm &amp; Chỉnh sửa tay tồn cuối ngày</h2>
+            <p class="card-sub">Nhập số lượng thực tế kiểm đếm cuối ngày — nếu có chênh lệch hệ thống sẽ tạo phiếu điều chỉnh và ghi nhật ký rõ ràng.</p>
+          </div>
+        </div>
+        <div class="table-wrap mb-3">
+          <table class="ddc-table">
+            <thead>
+              <tr>
+                <th>Loại khí</th>
+                <th>Sổ sách (Đầy / Vỏ)</th>
+                <th>Thực tế Đầy</th>
+                <th>Thực tế Vỏ</th>
+                <th>Chênh lệch</th>
+              </tr>
+            </thead>
+            <tbody id="eod-adjust-body"></tbody>
+          </table>
+        </div>
+        <div class="flex items-center gap-2" style="flex-wrap:wrap;">
+          <input id="eod-adjust-reason" type="text" class="form-control" style="flex:1;min-width:220px;" placeholder="Lý do điều chỉnh cuối ngày (VD: Kiểm kê thực tế ca chiều chênh 1 vỏ)..." />
+          <button type="button" id="btn-save-eod-adjust" class="btn btn-primary">Lưu cập nhật tồn cuối ngày</button>
         </div>
       </div>
 
@@ -740,32 +832,16 @@
             <label class="form-label" for="edit-phone">Số điện thoại</label>
             <input id="edit-phone" type="tel" class="form-control tabular" />
           </div>
-          <div class="form-group">
+          <div class="form-group full">
             <label class="form-label" for="edit-dept">Bộ phận *</label>
             <select id="edit-dept" class="form-control"></select>
           </div>
-          <div class="form-group">
-            <label class="form-label" for="edit-gas">Loại khí *</label>
-            <select id="edit-gas" class="form-control"></select>
+          <div class="form-group full">
+            <label class="form-label">Chi tiết từng loại khí *</label>
+            <div id="edit-prod-items" class="mt-2"></div>
           </div>
-          <div class="form-group">
-            <label class="form-label" for="edit-qty">Lấy khí mới (chai đầy)</label>
-            <input id="edit-qty" type="number" min="0" max="500" class="form-control tabular" />
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="edit-empty">Trả vỏ rỗng</label>
-            <input id="edit-empty" type="number" min="0" max="500" class="form-control tabular" />
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="edit-has-voucher">Phiếu yêu cầu xuất kho</label>
-            <select id="edit-has-voucher" class="form-control">
-              <option value="yes">Đã có phiếu yêu cầu</option>
-              <option value="no">Chưa có phiếu (nợ phiếu)</option>
-              <option value="none">Không áp dụng (chỉ trả vỏ)</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="edit-voucher-no">Số phiếu yêu cầu</label>
+          <div class="form-group full">
+            <label class="form-label" for="edit-voucher-no">Số phiếu yêu cầu xuất kho (để trống nếu chưa có / chỉ trả vỏ)</label>
             <input id="edit-voucher-no" type="text" class="form-control" placeholder="VD: PYC-2026-015" />
           </div>
         </div>

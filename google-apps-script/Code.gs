@@ -16,6 +16,8 @@
  */
 
 var SPREADSHEET_ID = '1Gee9NfCRuGr9aRfWKeBAyZy0XRdgJFv846gtt-vSy8s';
+var DRIVE_FOLDER_ID = '1UYCG2F0V5IKAtcn3wY6yAhZZW5YSMy96';
+var PHOTO_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 var SHEET_RAW = '_RawState';
 
 function getTargetSpreadsheet() {
@@ -254,21 +256,32 @@ function syncReadableSheets(ss, state) {
   shReq.getRange(1, 6, reqRows.length, 1).setNumberFormat('@');
   shReq.getRange(1, 1, reqRows.length, reqHeader.length).setValues(reqRows);
 
-  // 2. LichSuCapPhat
+  // 2. LichSuCapPhat (17 cột: bổ sung cột P Ảnh Công Nhân & cột Q Ảnh Nhập NCC lưu link Drive)
   var shTx = getOrCreateSheet(ss, SHEET_TRANSACTIONS, false);
   var txHeader = [
     'Mã GD', 'Ngày', 'Giờ', 'Loại GD', 'Đơn Vị / NCC', 'Người Giao/Nhận',
     'Mã Vật Tư', 'Loại Khí', 'Chai Đầy (+/-)', 'Vỏ Rỗng (+/-)',
-    'Chứng Từ', 'Số Phiếu YC', 'Số Phiếu Kho', 'Ngày Phiếu', 'Ghi Chú'
+    'Chứng Từ', 'Số Phiếu YC', 'Số Phiếu Kho', 'Ngày Phiếu', 'Ghi Chú',
+    'Ảnh Công Nhân (Link Drive)', 'Ảnh Nhập NCC (Link Drive)'
   ];
   var txRows = [txHeader];
   (state.transactions || []).forEach(function (t) {
     var g = gasMap[String(t.gasId)] || { code: t.gasId, name: t.gasId };
+    var typeLabel = t.type === 'supplier' ? 'Nhà cung cấp' : (t.type === 'adjustment' ? 'Điều chỉnh' : 'Sản xuất');
+    var workerLinks = Array.isArray(t.workerPhotos)
+      ? t.workerPhotos
+      : (t.type !== 'supplier' && Array.isArray(t.photos) ? t.photos : []);
+    var supplierLinks = Array.isArray(t.supplierPhotos)
+      ? t.supplierPhotos
+      : (t.type === 'supplier' && Array.isArray(t.photos) ? t.photos : []);
+    var workerLinksText = workerLinks.filter(function (u) { return typeof u === 'string' && /^https?:\/\//i.test(u); }).join('\n');
+    var supplierLinksText = supplierLinks.filter(function (u) { return typeof u === 'string' && /^https?:\/\//i.test(u); }).join('\n');
+
     txRows.push([
       sanitizeSheetCell(t.id || ''),
       sanitizeSheetCell(t.date || ''),
       sanitizeSheetCell(t.time || ''),
-      t.type === 'supplier' ? 'Nhà cung cấp' : 'Sản xuất',
+      typeLabel,
       sanitizeSheetCell(t.unit || ''),
       sanitizeSheetCell(t.personName || ''),
       sanitizeSheetCell(String(g.code || t.gasId || '')),
@@ -279,7 +292,9 @@ function syncReadableSheets(ss, state) {
       sanitizeSheetCell(t.requestVoucherNo || ''),
       sanitizeSheetCell(t.issueVoucherNo || ''),
       sanitizeSheetCell(t.voucherDate || ''),
-      sanitizeSheetCell(t.note || '')
+      sanitizeSheetCell(t.note || ''),
+      workerLinksText,
+      supplierLinksText
     ]);
   });
   shTx.clearContents();
@@ -486,6 +501,61 @@ function handleZaloNotify(parsed) {
   return jsonOutput({ ok: false, error: 'Chế độ Bot Zalo không hỗ trợ: ' + mode });
 }
 
+function pruneOldDriveImages(folder) {
+  try {
+    var cutoff = Date.now() - PHOTO_MAX_AGE_MS;
+    var files = folder.getFiles();
+    var removed = 0;
+    while (files.hasNext() && removed < 40) {
+      var f = files.next();
+      var fname = f.getName() || '';
+      if (fname.indexOf('DDC_') !== 0) continue;
+      var created = f.getDateCreated();
+      if (created && created.getTime() < cutoff) {
+        f.setTrashed(true);
+        removed++;
+      }
+    }
+  } catch (_) {}
+}
+
+function handleUploadPhotos(parsed) {
+  var photos = Array.isArray(parsed.photos) ? parsed.photos : [];
+  if (!photos.length) {
+    return jsonOutput({ ok: true, urls: [] });
+  }
+  var prefix = String(parsed.prefix || 'IMG').replace(/[^a-zA-Z0-9_-]/g, '').substring(0, 32) || 'IMG';
+  var folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  var stamp = Utilities.formatDate(new Date(), 'GMT+7', 'yyyyMMdd_HHmmss');
+  var urls = [];
+
+  for (var i = 0; i < photos.length; i++) {
+    var item = photos[i];
+    var dataUrl = (typeof item === 'string') ? item : (item && item.dataUrl ? String(item.dataUrl) : '');
+    if (!dataUrl) continue;
+    if (/^https?:\/\//i.test(dataUrl)) {
+      urls.push(dataUrl);
+      continue;
+    }
+    var match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!match) continue;
+    var mimeType = match[1];
+    var b64 = match[2];
+    var ext = mimeType.indexOf('png') >= 0 ? 'png' : 'jpg';
+    var bytes = Utilities.base64Decode(b64);
+    var fileName = 'DDC_' + prefix + '_' + stamp + '_' + (i + 1) + '.' + ext;
+    var blob = Utilities.newBlob(bytes, mimeType, fileName);
+    var file = folder.createFile(blob);
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (_) {}
+    urls.push('https://drive.google.com/file/d/' + file.getId() + '/view');
+  }
+
+  pruneOldDriveImages(folder);
+  return jsonOutput({ ok: true, urls: urls });
+}
+
 function doPost(e) {
   var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '';
   if (!rawBody) return jsonOutput({ ok: false, error: 'Body rỗng.' });
@@ -495,6 +565,15 @@ function doPost(e) {
     parsed = JSON.parse(rawBody);
   } catch (_) {
     return jsonOutput({ ok: false, error: 'JSON không hợp lệ.' });
+  }
+
+  // Upload ảnh minh chứng vào thư mục Google Drive "Khí" (tự xóa ảnh quá 7 ngày)
+  if (parsed && parsed.action === 'upload_photos') {
+    try {
+      return handleUploadPhotos(parsed);
+    } catch (uErr) {
+      return jsonOutput({ ok: false, error: 'Lỗi tải ảnh lên Google Drive: ' + String(uErr && uErr.message ? uErr.message : uErr) });
+    }
   }
 
   // Relay Bot Zalo trực tiếp từ Apps Script (chạy tốt trên GitHub Pages, không bị CORS)

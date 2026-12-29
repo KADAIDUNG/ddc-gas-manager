@@ -494,7 +494,7 @@
           const photos = Array.isArray(r.photos) ? r.photos : [];
           const photosHtml = photos.length
             ? `<div class="mgr-photo-row">${photos
-                .map((src, idx) => `<img src="${DDCStore.escapeHTML(src)}" alt="Ảnh minh chứng ${idx + 1}" class="mgr-photo-thumb" />`)
+                .map((src, idx) => `<img src="${DDCStore.escapeHTML(DDCStore.getPhotoThumbUrl(src))}" data-full-src="${DDCStore.escapeHTML(src)}" alt="Ảnh minh chứng ${idx + 1}" class="mgr-photo-thumb" />`)
                 .join('')}</div>`
             : '';
 
@@ -1028,7 +1028,8 @@
 
         const createdIds = [];
         const zaloProdItems = [];
-        for (const it of prodItems) {
+        const reqWorkerPhotos = Array.isArray(req.photos) ? [...req.photos] : [];
+        prodItems.forEach((it, idx) => {
           const g = DDCStore.getGasById(state, it.gasId);
           const txId = DDCStore.nextId('KHI', state.transactions || []);
           const isReturnOnly = it.fullQty === 0;
@@ -1047,13 +1048,16 @@
             requestVoucherNo: req.voucherNo || req.id,
             issueVoucherNo: isReturnOnly ? 'TRA-VO' : '',
             voucherDate: isReturnOnly ? today : '',
+            workerPhotos: idx === 0 ? reqWorkerPhotos : [],
+            photos: idx === 0 ? reqWorkerPhotos : [],
+            photosSavedAt: idx === 0 && reqWorkerPhotos.length ? (req.photosSavedAt || new Date().toISOString()) : null,
             note: req.note || `Duyệt từ đề nghị ${req.id}`,
             sourceRequestId: req.id
           };
           state.transactions = [newTx, ...(state.transactions || [])];
           createdIds.push(txId);
           zaloProdItems.push({ gasName: g.name, unit: g.unit || 'chai', fullQty: it.fullQty, emptyReturn: it.emptyReturn });
-        }
+        });
         txIdSummary = createdIds.join(', ');
         zaloPayload = {
           requestType: 'production',
@@ -1367,7 +1371,8 @@
         dailyBody.querySelectorAll('.btn-view-tx-photos').forEach((b) => {
           b.addEventListener('click', () => {
             const tx = (state.transactions || []).find((x) => x.id === b.dataset.txid);
-            if (tx && Array.isArray(tx.photos) && tx.photos.length) openMgrLightbox(tx.photos[0]);
+            const list = (tx && (tx.supplierPhotos || tx.workerPhotos || tx.photos)) || [];
+            if (list.length) openMgrLightbox(DDCStore.getPhotoThumbUrl(list[0]));
           });
         });
       }
@@ -1817,6 +1822,20 @@
           }
         }
 
+        // Upload ảnh nhập NCC lên thư mục Google Drive "Khí" theo lô (tối đa 40 ảnh)
+        let uploadedSupUrls = [];
+        if (txSupPhotos.length > 0) {
+          const upRes = await DDCStore.uploadPhotosToDrive(txSupPhotos, `NCC_${supVoucherNo}`, (done, total) => {
+            if (submitBtn) submitBtn.textContent = `Đang tải ảnh lên Drive (${done}/${total})...`;
+          });
+          if (!upRes.ok) {
+            DDCStore.showToast(`Lỗi tải ảnh NCC lên Google Drive: ${upRes.error}`, 'error');
+            return;
+          }
+          uploadedSupUrls = upRes.urls || [];
+        }
+
+        if (submitBtn) submitBtn.textContent = 'Đang lưu phiếu nhập kho...';
         const nowTime = DDCStore.nowTimeHM();
         const nowIso = new Date().toISOString();
         const createdIds = [];
@@ -1839,8 +1858,9 @@
             requestVoucherNo: supVoucherNo,
             issueVoucherNo: supVoucherNo,
             voucherDate: activeDate,
-            photos: idx === 0 ? [...txSupPhotos] : [],
-            photosSavedAt: idx === 0 && txSupPhotos.length ? nowIso : null,
+            supplierPhotos: idx === 0 ? uploadedSupUrls : [],
+            photos: idx === 0 ? uploadedSupUrls : [],
+            photosSavedAt: idx === 0 && uploadedSupUrls.length ? nowIso : null,
             note,
             sourceRequestId: null
           };
